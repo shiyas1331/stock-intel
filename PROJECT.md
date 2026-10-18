@@ -24,6 +24,11 @@ The developer is an experienced Android / React Native engineer; data engineerin
 - FinBERT runs as a separate periodic Python job writing to Postgres, not inside Spark.
 - ML scoring inside Spark uses `foreachBatch` with pandas + sklearn/PyTorch (no Spark UDFs);
   load models once, not per batch.
+- Trailing indicators (SMA, z-score) read prior bars back from Postgres inside
+  `foreachBatch`, so they stay continuous across micro-batch boundaries.
+- `common/sparkenv.configure()` pins JAVA_HOME to 17 and PYSPARK_PYTHON to the venv.
+  Do NOT set these globally — the Mac's default JDK 21 is Android Studio's runtime.
+- PySpark 3.5.9 works fine on pandas 3.0.6 / numpy 2.4.6 (tested incl. Arrow).
 - Spark runs in `local[*]` mode on the Mac, not in Docker. Python 3.11, Java 17, PySpark 3.5.
 - Container runtime is **Colima**, not Docker Desktop (no admin password, no licence question).
   `colima start` must be running before `docker compose up -d`.
@@ -46,7 +51,7 @@ LSTM directional accuracy vs baselines.
 | Day | Work | Status |
 |---|---|---|
 | 1-2 (19-20 Oct) | Docker (Kafka, Postgres), history download, producer (replay+live), news fetcher | **Done** — ran end-to-end on real data 18 Oct |
-| 3 (21 Oct) | Spark Structured Streaming: windows, SMA, volume z-score -> `price_bars` | TODO |
+| 3 (21 Oct) | Spark Structured Streaming: windows, SMA, volume z-score -> `price_bars` | **Done** — validated against source, 18 Oct |
 | 4 (22 Oct) | Minimal FastAPI + RN screen showing prices (end-to-end) | TODO |
 | 5 (23 Oct) | Isolation Forest training notebook | TODO |
 | 6 (24 Oct) | Anomaly scoring in Spark + push alerts; FinBERT job | TODO |

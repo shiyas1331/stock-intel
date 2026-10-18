@@ -12,6 +12,8 @@ ingestion/download_history.py   yfinance -> data/history/{1m,5m}/SYMBOL.parquet
 ingestion/producer.py           replay / live -> Kafka topic `ticks`
 ingestion/news_fetcher.py       RSS -> Postgres `news` + Kafka topic `news`
 tools/peek.py                   print messages from a topic
+spark/stream_bars.py            Kafka `ticks` -> windowed OHLCV + indicators -> `price_bars`
+common/sparkenv.py              pins Java 17 + venv Python for Spark (project-scoped)
 ```
 
 ## Setup (once)
@@ -63,6 +65,50 @@ Check Postgres:
 docker exec -it postgres psql -U stock -d stockintel -c "select symbol, count(*) from news group by 1;"
 ```
 
+## Day 3 — Spark Structured Streaming
+
+```bash
+# terminal A: the stream processor
+python -m spark.stream_bars
+
+# terminal B: feed it
+python -m ingestion.producer --mode replay --speed 60 --loop
+```
+
+Reads `ticks`, aggregates into event-time tumbling windows (`min_by`/`max_by` on `ts` pick
+open and close, so the result does not depend on arrival order), computes SMA-5, SMA-20 and
+a 20-bar volume z-score, and upserts into `price_bars`.
+
+Useful flags: `--window-minutes 5`, `--trigger-seconds`, `--watermark-minutes`,
+`--from-beginning` (replay the whole topic), `--max-offsets-per-trigger`.
+
+Verified on 18 Oct: OHLCV matches the source Parquet exactly, and all three indicators match
+an independent pandas recomputation to within 2e-13 over 1,065 bars.
+
+### Why indicators are computed in pandas, not Spark
+
+SMA and the z-score are trailing windows over *previous* bars, which a streaming aggregation
+cannot see. Each micro-batch therefore reads the last 20 bars per symbol back from Postgres,
+computes the indicators with pandas, and upserts. Two consequences worth knowing:
+
+- Indicators stay continuous across batch boundaries — they do not reset each micro-batch.
+- The whole job is idempotent. Re-running the same offsets rewrites identical rows, so a
+  crash and restart cannot double-count.
+
+### Latency
+
+End-to-end producer-to-Postgres was 14-24 s (mean 18.8 s) at 60x replay. That is dominated by
+two deliberate settings, not by processing:
+
+| Component | Contribution |
+|---|---|
+| `--trigger-seconds 10` | 0-10 s, whichever part of the interval the bar lands in |
+| `--watermark-minutes 2` | 2 s of wall clock at 60x replay |
+| window close + Spark + upsert | ~3-5 s |
+
+Lower both to cut it. This figure is **not** comparable to the ~12 ms in the Day 1-2 notes:
+that measured raw Kafka delivery, this measures the full windowed pipeline.
+
 ## Notes
 
 - Event timestamps (`ts`) are the original market times in both modes, so Spark's event-time
@@ -77,10 +123,13 @@ docker exec -it postgres psql -U stock -d stockintel -c "select symbol, count(*)
   topics. `docker compose down -v` still wipes both Kafka and Postgres.
 - News alias matching is keyword-based: "SBI Life" will match SBIN. Tighten aliases in
   `watchlist.yaml` if a stock picks up noise.
-- Before Day 3 (Spark): Java 17 is already installed (Temurin 17.0.20). Export it, since the
-  default JDK on this machine is 21:
-  `export JAVA_HOME=$(/usr/libexec/java_home -v 17)`, then `pip install pyspark==3.5.*`.
-- **Unverified risk for Day 3:** pip resolved pandas 3.0 and numpy 2.4 (both brand-new majors).
-  Days 1–2 work fine on them, but PySpark 3.5's Arrow conversion predates pandas 3. If
-  `toPandas()` / `foreachBatch` breaks, pin `pandas>=2.1,<3` and `numpy<2.3` in requirements.txt
-  and rebuild the venv — the Parquet files on disk are unaffected.
+- Spark needs nothing exported in your shell. `common/sparkenv.configure()` pins JAVA_HOME
+  to Java 17 and points Spark's workers at this venv, scoped to this project — deliberately
+  not global, because the machine's default JDK 21 is Android Studio's bundled runtime.
+- The two faults worth knowing about, both resolved:
+  - Spark launches workers with whatever `python3` is on PATH. On macOS that is the system
+    3.9, which fails with `PYTHON_VERSION_MISMATCH` against the 3.11 driver. Fixed by
+    `PYSPARK_PYTHON`.
+  - PySpark 3.5 does not run on Java 21, and the error it raises never mentions Java.
+- **The pandas 3 risk did not materialise.** PySpark 3.5.9 runs correctly on pandas 3.0.6 and
+  numpy 2.4.6, Arrow conversion included (tested 18 Oct). No pinning needed.

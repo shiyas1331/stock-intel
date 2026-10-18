@@ -1,0 +1,258 @@
+"""Spark Structured Streaming: Kafka `ticks` -> windowed OHLCV + indicators -> Postgres `price_bars`.
+
+    python -m spark.stream_bars                          # 1-minute windows, from latest
+    python -m spark.stream_bars --from-beginning         # replay the whole topic
+    python -m spark.stream_bars --window-minutes 5       # 5-minute bars
+
+Event-time tumbling windows aggregate incoming bars into OHLCV. Because `ts` carries the
+original market time, windows stay correct no matter how fast the producer replays.
+
+SMA and the volume z-score are trailing indicators, so they cannot come from a single
+window. Each micro-batch therefore reads the preceding bars back from Postgres, computes
+the indicators in pandas, and upserts. The upsert makes the whole job idempotent: replaying
+the same offsets rewrites identical rows instead of duplicating them.
+"""
+import argparse
+import sys
+
+import numpy as np
+import pandas as pd
+import psycopg2
+from psycopg2.extras import execute_values
+
+from common.config import KAFKA_BOOTSTRAP, PG_DSN, TICKS_TOPIC
+from common.sparkenv import configure
+
+configure()
+
+import pyspark  # noqa: E402  (after configure(), which pins JAVA_HOME)
+from pyspark.sql import SparkSession, functions as F  # noqa: E402
+from pyspark.sql.types import (  # noqa: E402
+    DoubleType, LongType, StringType, StructField, StructType,
+)
+
+# Mirrors the producer's message contract (see PROJECT.md).
+TICK_SCHEMA = StructType([
+    StructField("symbol", StringType()),
+    StructField("ts", StringType()),
+    StructField("open", DoubleType()),
+    StructField("high", DoubleType()),
+    StructField("low", DoubleType()),
+    StructField("close", DoubleType()),
+    StructField("volume", LongType()),
+    StructField("source", StringType()),
+    StructField("produced_at_ms", LongType()),
+])
+
+SMA_SHORT = 5
+SMA_LONG = 20
+ZSCORE_WINDOW = 20
+ZSCORE_MIN_PERIODS = 5
+# Enough prior bars to fill the longest rolling window on the first new row.
+LOOKBACK = max(SMA_LONG, ZSCORE_WINDOW)
+
+UPSERT = """
+INSERT INTO price_bars (symbol, ts, window_minutes, open, high, low, close, volume,
+                        sma_5, sma_20, vol_zscore, produced_at_ms, processed_at)
+VALUES %s
+ON CONFLICT (symbol, window_minutes, ts) DO UPDATE SET
+    open = EXCLUDED.open, high = EXCLUDED.high, low = EXCLUDED.low,
+    close = EXCLUDED.close, volume = EXCLUDED.volume,
+    sma_5 = EXCLUDED.sma_5, sma_20 = EXCLUDED.sma_20,
+    vol_zscore = EXCLUDED.vol_zscore,
+    produced_at_ms = EXCLUDED.produced_at_ms, processed_at = EXCLUDED.processed_at
+"""
+
+HISTORY = """
+SELECT symbol, ts, close, volume FROM (
+    SELECT symbol, ts, close, volume,
+           row_number() OVER (PARTITION BY symbol ORDER BY ts DESC) AS rn
+    FROM price_bars
+    WHERE window_minutes = %s AND symbol IN %s
+) t WHERE rn <= %s
+"""
+
+
+def _read_history(cur, symbols: tuple, window_minutes: int) -> pd.DataFrame:
+    """The most recent LOOKBACK bars per symbol, so rolling windows have a running start."""
+    cur.execute(HISTORY, (window_minutes, symbols, LOOKBACK))
+    hist = pd.DataFrame(cur.fetchall(), columns=["symbol", "ts", "close", "volume"])
+    if not hist.empty:
+        hist["ts"] = pd.to_datetime(hist["ts"], utc=True)
+    return hist
+
+
+def _with_indicators(new: pd.DataFrame, hist: pd.DataFrame) -> pd.DataFrame:
+    """Attach sma_5, sma_20 and vol_zscore to `new`, using `hist` only as lead-in."""
+    cols = ["symbol", "ts", "close", "volume"]
+    combined = (
+        pd.concat([hist[cols] if not hist.empty else hist, new[cols]], ignore_index=True)
+        .drop_duplicates(subset=["symbol", "ts"], keep="last")
+        .sort_values(["symbol", "ts"])
+    )
+    # An empty history frame arrives all-object, which would make `ts` an object column
+    # and break the merge back onto `new`. Pin the dtype before anything depends on it.
+    combined["ts"] = pd.to_datetime(combined["ts"], utc=True)
+    combined["close"] = pd.to_numeric(combined["close"], errors="coerce")
+    combined["volume"] = pd.to_numeric(combined["volume"], errors="coerce")
+    grouped = combined.groupby("symbol", sort=False)
+    combined["sma_5"] = grouped["close"].transform(
+        lambda s: s.rolling(SMA_SHORT, min_periods=1).mean())
+    combined["sma_20"] = grouped["close"].transform(
+        lambda s: s.rolling(SMA_LONG, min_periods=1).mean())
+
+    def zscore(s: pd.Series) -> pd.Series:
+        mean = s.rolling(ZSCORE_WINDOW, min_periods=ZSCORE_MIN_PERIODS).mean()
+        std = s.rolling(ZSCORE_WINDOW, min_periods=ZSCORE_MIN_PERIODS).std()
+        # A flat volume window gives std 0; leave the score undefined rather than +/-inf.
+        return (s - mean) / std.replace(0, np.nan)
+
+    combined["vol_zscore"] = grouped["volume"].transform(zscore)
+
+    indicators = combined[["symbol", "ts", "sma_5", "sma_20", "vol_zscore"]]
+    return new.merge(indicators, on=["symbol", "ts"], how="left")
+
+
+def _null(value):
+    """NaN -> None so psycopg2 writes SQL NULL instead of the string 'NaN'."""
+    if value is None or (isinstance(value, float) and np.isnan(value)):
+        return None
+    return value
+
+
+def _rows_for_insert(enriched: pd.DataFrame, window_minutes: int) -> list[tuple]:
+    now = pd.Timestamp.now(tz="UTC").to_pydatetime()
+    rows = []
+    for r in enriched.itertuples(index=False):
+        produced = _null(r.produced_at_ms)
+        volume = _null(r.volume)
+        rows.append((
+            r.symbol, r.ts.to_pydatetime(), window_minutes,
+            _null(r.open), _null(r.high), _null(r.low), _null(r.close),
+            int(volume) if volume is not None else None,
+            _null(r.sma_5), _null(r.sma_20), _null(r.vol_zscore),
+            int(produced) if produced is not None else None,
+            now,
+        ))
+    return rows
+
+
+def make_writer(window_minutes: int):
+    """Build the foreachBatch callback. Runs on the driver, once per micro-batch."""
+
+    def write_batch(batch_df, batch_id: int) -> None:
+        new = batch_df.toPandas()
+        if new.empty:
+            return
+        new["ts"] = pd.to_datetime(new["ts"], utc=True)
+        symbols = tuple(new["symbol"].unique())
+
+        with psycopg2.connect(PG_DSN) as conn, conn.cursor() as cur:
+            hist = _read_history(cur, symbols, window_minutes)
+            enriched = _with_indicators(new, hist)
+            execute_values(cur, UPSERT, _rows_for_insert(enriched, window_minutes))
+            conn.commit()
+
+        lag = ""
+        if new["produced_at_ms"].notna().any():
+            now_ms = pd.Timestamp.now(tz="UTC").timestamp() * 1000
+            lag = f"  lag={int(now_ms - new['produced_at_ms'].max())}ms"
+        print(f"batch {batch_id}: {len(new)} bars, {len(symbols)} symbols, "
+              f"up to {new['ts'].max():%Y-%m-%d %H:%M}{lag}", flush=True)
+
+    return write_batch
+
+
+def build_session(window_minutes: int) -> SparkSession:
+    kafka_pkg = f"org.apache.spark:spark-sql-kafka-0-10_2.12:{pyspark.__version__}"
+    return (
+        SparkSession.builder
+        .appName(f"stock-intel-bars-{window_minutes}m")
+        .master("local[*]")
+        .config("spark.jars.packages", kafka_pkg)
+        .config("spark.sql.session.timeZone", "UTC")
+        .config("spark.sql.shuffle.partitions", "4")  # local run; the default 200 is waste
+        .config("spark.sql.streaming.schemaInference", "false")
+        .getOrCreate()
+    )
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--window-minutes", type=int, default=1)
+    ap.add_argument("--trigger-seconds", type=int, default=10)
+    ap.add_argument("--watermark-minutes", type=int, default=2,
+                    help="how late a bar may arrive and still be counted")
+    ap.add_argument("--from-beginning", action="store_true",
+                    help="read the topic from offset 0 instead of only new messages")
+    ap.add_argument("--max-offsets-per-trigger", type=int, default=5000,
+                    help="cap messages per micro-batch so a backlog is drained in steps")
+    ap.add_argument("--checkpoint", default=None,
+                    help="checkpoint dir (default: checkpoints/price_bars_<window>m)")
+    args = ap.parse_args()
+
+    checkpoint = args.checkpoint or f"checkpoints/price_bars_{args.window_minutes}m"
+    spark = build_session(args.window_minutes)
+    spark.sparkContext.setLogLevel("WARN")
+
+    raw = (
+        spark.readStream.format("kafka")
+        .option("kafka.bootstrap.servers", KAFKA_BOOTSTRAP)
+        .option("subscribe", TICKS_TOPIC)
+        .option("startingOffsets", "earliest" if args.from_beginning else "latest")
+        # Without this a backlog arrives as one enormous batch, which blows up the
+        # driver's pandas step and makes the latency figure meaningless.
+        .option("maxOffsetsPerTrigger", str(args.max_offsets_per_trigger))
+        .option("failOnDataLoss", "false")
+        .load()
+    )
+
+    parsed = (
+        raw.select(F.from_json(F.col("value").cast("string"), TICK_SCHEMA).alias("m"))
+        .select("m.*")
+        .withColumn("ts", F.to_timestamp("ts"))
+        .filter(F.col("symbol").isNotNull() & F.col("ts").isNotNull())
+    )
+
+    # min_by/max_by pick open and close by event time; plain first()/last() would be
+    # non-deterministic because rows arrive in no guaranteed order within a window.
+    windowed = (
+        parsed
+        .withWatermark("ts", f"{args.watermark_minutes} minutes")
+        .groupBy(F.col("symbol"), F.window(F.col("ts"), f"{args.window_minutes} minutes"))
+        .agg(
+            F.expr("min_by(open, ts)").alias("open"),
+            F.max("high").alias("high"),
+            F.min("low").alias("low"),
+            F.expr("max_by(close, ts)").alias("close"),
+            F.sum("volume").alias("volume"),
+            F.max("produced_at_ms").alias("produced_at_ms"),
+        )
+        .select("symbol", F.col("window.start").alias("ts"), "open", "high", "low",
+                "close", "volume", "produced_at_ms")
+    )
+
+    query = (
+        windowed.writeStream
+        .outputMode("append")  # emit a window once the watermark closes it
+        .foreachBatch(make_writer(args.window_minutes))
+        .option("checkpointLocation", checkpoint)
+        .trigger(processingTime=f"{args.trigger_seconds} seconds")
+        .start()
+    )
+
+    print(f"Streaming {TICKS_TOPIC} -> price_bars "
+          f"({args.window_minutes}m windows, checkpoint {checkpoint}). Ctrl-C to stop.",
+          flush=True)
+    try:
+        query.awaitTermination()
+    except KeyboardInterrupt:
+        print("\nstopping...", flush=True)
+        query.stop()
+        spark.stop()
+        sys.exit(0)
+
+
+if __name__ == "__main__":
+    main()

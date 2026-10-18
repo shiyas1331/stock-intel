@@ -7,3 +7,6 @@ python-dotenv>=1.0
 confluent-kafka>=2.4
 feedparser>=6.0
 psycopg2-binary>=2.9
+
+# Day 3 onward. Needs Java 17 — see common/sparkenv.py (handled in-process).
+pyspark==3.5.*
