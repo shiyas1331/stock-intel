@@ -1,0 +1,28 @@
+# 15 NIFTY 50 stocks. `aliases` are used to match news headlines to a symbol.
+stocks:
+  - {symbol: RELIANCE,   yahoo: RELIANCE.NS,   name: Reliance Industries,   aliases: [Reliance Industries, RIL]}
+  - {symbol: TCS,        yahoo: TCS.NS,        name: Tata Consultancy Services, aliases: [Tata Consultancy Services, TCS]}
+  - {symbol: HDFCBANK,   yahoo: HDFCBANK.NS,   name: HDFC Bank,             aliases: [HDFC Bank]}
+  - {symbol: INFY,       yahoo: INFY.NS,       name: Infosys,               aliases: [Infosys]}
+  - {symbol: ICICIBANK,  yahoo: ICICIBANK.NS,  name: ICICI Bank,            aliases: [ICICI Bank]}
+  - {symbol: HINDUNILVR, yahoo: HINDUNILVR.NS, name: Hindustan Unilever,    aliases: [Hindustan Unilever, HUL]}
+  - {symbol: ITC,        yahoo: ITC.NS,        name: ITC,                   aliases: [ITC]}
+  - {symbol: SBIN,       yahoo: SBIN.NS,       name: State Bank of India,   aliases: [State Bank of India, SBI]}
+  - {symbol: BHARTIARTL, yahoo: BHARTIARTL.NS, name: Bharti Airtel,         aliases: [Bharti Airtel, Airtel]}
+  - {symbol: KOTAKBANK,  yahoo: KOTAKBANK.NS,  name: Kotak Mahindra Bank,   aliases: [Kotak Mahindra Bank, Kotak Bank]}
+  - {symbol: LT,         yahoo: LT.NS,         name: Larsen & Toubro,       aliases: [Larsen & Toubro, Larsen and Toubro, L&T]}
+  - {symbol: AXISBANK,   yahoo: AXISBANK.NS,   name: Axis Bank,             aliases: [Axis Bank]}
+  - {symbol: BAJFINANCE, yahoo: BAJFINANCE.NS, name: Bajaj Finance,         aliases: [Bajaj Finance]}
+  - {symbol: MARUTI,     yahoo: MARUTI.NS,     name: Maruti Suzuki,         aliases: [Maruti Suzuki, Maruti]}
+  - {symbol: SUNPHARMA,  yahoo: SUNPHARMA.NS,  name: Sun Pharmaceutical,    aliases: [Sun Pharma, Sun Pharmaceutical]}
+
+# Market-wide RSS feeds; headlines are matched to symbols via aliases.
+# Verify these URLs still respond before relying on them.
+# Moneycontrol was dropped on 18 Oct 2026: every /rss/ path now returns HTTP 403 to
+# non-browser clients, so it can't be used as a feed. Business Standard and LiveMint
+# replace it; all four below were verified responding on that date.
+general_feeds:
+  - https://economictimes.indiatimes.com/markets/stocks/rssfeeds/2146842.cms
+  - https://economictimes.indiatimes.com/markets/rssfeeds/1977021501.cms
+  - https://www.business-standard.com/rss/markets-106.rss
+  - https://www.livemint.com/rss/markets

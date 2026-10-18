@@ -1,0 +1,22 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Local secrets — commit .env.example instead
+.env
+
+# yfinance's SQLite timezone cache (machine-local, regenerated on demand)
+data/yf_cache/
+
+# Spark checkpoints (Day 3 onward)
+checkpoints/
+spark-warehouse/
+
+# Trained model artefacts — too large / regenerable
+models/*.pt
+models/*.joblib
+
+# macOS
+.DS_Store
