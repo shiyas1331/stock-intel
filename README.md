@@ -13,6 +13,8 @@ ingestion/producer.py           replay / live -> Kafka topic `ticks`
 ingestion/news_fetcher.py       RSS -> Postgres `news` + Kafka topic `news`
 tools/peek.py                   print messages from a topic
 spark/stream_bars.py            Kafka `ticks` -> windowed OHLCV + indicators -> `price_bars`
+api/main.py                     read-only REST over `price_bars`
+app/                            Expo React Native client
 common/sparkenv.py              pins Java 17 + venv Python for Spark (project-scoped)
 ```
 
@@ -108,6 +110,58 @@ two deliberate settings, not by processing:
 
 Lower both to cut it. This figure is **not** comparable to the ~12 ms in the Day 1-2 notes:
 that measured raw Kafka delivery, this measures the full windowed pipeline.
+
+## Day 4 — API and the React Native screen
+
+Four terminals, in this order:
+
+```bash
+colima start && docker compose up -d            # 1. infrastructure
+python -m spark.stream_bars                     # 2. stream processor
+python -m ingestion.producer --mode replay --speed 60 --loop   # 3. data
+uvicorn api.main:app --host 0.0.0.0 --port 8000 # 4. API
+```
+
+Then the app:
+
+```bash
+cd app && npm start
+```
+
+Press `i` for the iOS simulator. `--host 0.0.0.0` on uvicorn matters — bound to localhost
+the simulator reaches it but a physical phone cannot.
+
+### Endpoints
+
+| Route | Purpose |
+|---|---|
+| `GET /health` | liveness plus a real database round-trip |
+| `GET /symbols` | the watchlist |
+| `GET /prices/latest` | newest bar per symbol, with change % — the app's list screen |
+| `GET /prices/{symbol}?limit=120` | recent bars, oldest first, ready to chart |
+
+### Node version
+
+Expo needs Node 20+, but nvm's default on this machine is v18.20.4. `app/.nvmrc` pins 22,
+so `nvm use` inside `app/` picks it up. The global default is deliberately left alone.
+
+### How the app finds the API
+
+It reads Expo's `hostUri` — the address already serving the JS bundle — and talks to port
+8000 on that same host. One build works on the simulator and on a physical phone, and it
+survives the laptop changing networks. No IP to edit.
+
+### End-to-end latency
+
+| Hop | Time |
+|---|---|
+| producer -> Postgres (Spark) | ~21 s |
+| Postgres -> API | ~22 ms |
+| API -> phone (5 s poll) | 0-5 s |
+| **Total** | **~21-26 s** |
+
+Spark's 10 s trigger and 2 min watermark dominate; the API is noise by comparison. Day 9's
+WebSocket removes the polling leg, and lowering the trigger shrinks the rest.
 
 ## Notes
 

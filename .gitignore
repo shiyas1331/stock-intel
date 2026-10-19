@@ -18,5 +18,12 @@ spark-warehouse/
 models/*.pt
 models/*.joblib
 
+# React Native / Expo
+app/node_modules/
+app/.expo/
+app/dist/
+app/web-build/
+*.tsbuildinfo
+
 # macOS
 .DS_Store

@@ -10,3 +10,7 @@ psycopg2-binary>=2.9
 
 # Day 3 onward. Needs Java 17 — see common/sparkenv.py (handled in-process).
 pyspark==3.5.*
+
+# Day 4 onward: serving API.
+fastapi>=0.115
+uvicorn[standard]>=0.30

@@ -29,6 +29,12 @@ The developer is an experienced Android / React Native engineer; data engineerin
 - `common/sparkenv.configure()` pins JAVA_HOME to 17 and PYSPARK_PYTHON to the venv.
   Do NOT set these globally — the Mac's default JDK 21 is Android Studio's runtime.
 - PySpark 3.5.9 works fine on pandas 3.0.6 / numpy 2.4.6 (tested incl. Arrow).
+- Node: nvm v18.20.4 is the machine default but Expo needs 20+. `app/.nvmrc` pins 22.
+  Do NOT change the global nvm default — other projects rely on it.
+- The RN app derives the API host from Expo's `hostUri`, so the same build works on
+  simulator and device without editing an IP.
+- API endpoints are plain `def` (not `async def`): psycopg2 blocks, so FastAPI's
+  threadpool is correct and an async endpoint would stall the event loop.
 - Spark runs in `local[*]` mode on the Mac, not in Docker. Python 3.11, Java 17, PySpark 3.5.
 - Container runtime is **Colima**, not Docker Desktop (no admin password, no licence question).
   `colima start` must be running before `docker compose up -d`.
@@ -52,7 +58,7 @@ LSTM directional accuracy vs baselines.
 |---|---|---|
 | 1-2 (19-20 Oct) | Docker (Kafka, Postgres), history download, producer (replay+live), news fetcher | **Done** — ran end-to-end on real data 18 Oct |
 | 3 (21 Oct) | Spark Structured Streaming: windows, SMA, volume z-score -> `price_bars` | **Done** — validated against source, 18 Oct |
-| 4 (22 Oct) | Minimal FastAPI + RN screen showing prices (end-to-end) | TODO |
+| 4 (22 Oct) | Minimal FastAPI + RN screen showing prices (end-to-end) | **Done** — live on simulator, 19 Oct |
 | 5 (23 Oct) | Isolation Forest training notebook | TODO |
 | 6 (24 Oct) | Anomaly scoring in Spark + push alerts; FinBERT job | TODO |
 | 7 (25 Oct) | LSTM training + baselines | TODO |
