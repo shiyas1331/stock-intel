@@ -1,4 +1,4 @@
-# Project context for Claude Code
+# Project context and plan
 
 M.Tech final project (Mohamed Shiyas, M25DE1032, School of AI & Data Science):
 **Real-Time Stock Market Intelligence Platform** — Kafka + Spark Structured Streaming pipeline
@@ -22,6 +22,69 @@ The developer is an experienced Android / React Native engineer; data engineerin
 - LSTM trains on 5-minute bars; predicts UP/DOWN 3 bars (15 min) ahead. Must report accuracy
   against baselines ("repeat last move" and logistic regression).
 - FinBERT runs as a separate periodic Python job writing to Postgres, not inside Spark.
+- Anomaly features (`ml/features.py`) are all dimensionless, so one Isolation Forest covers
+  the whole watchlist instead of one model per symbol on a week of data each.
+- Anomaly trailing windows are computed **per session**, not from the `sma_20` /
+  `vol_zscore` columns in `price_bars`. Day 3 rolls those straight across the overnight
+  break, so at 09:16 IST the "20-bar average" still describes yesterday afternoon and the
+  overnight gap reads as a 2-3% trend deviation. Fitted on them the model became a
+  market-open detector (first bar of a session: 0.3% of rows, 16.5% of HIGH alerts, 55x
+  over-represented). Recomputing per session cut that to 4.4x. Cost: the first ~5 minutes
+  after the open are unscorable warm-up and never alert.
+- Alert severity comes from percentiles of the training score distribution, stored in the
+  model artifact, not from sklearn's `predict()`. Isolation Forest has no labels, so
+  "anomalous" is only ever a rank within a distribution; fixed cut-points keep the alert
+  rate steady and give three severities instead of one class.
+- Anomaly holdout is the trailing slice of the period, never a random split: consecutive
+  bars share a 20-bar window, so a random split would leak a bar's neighbours into both
+  halves and flatter the holdout for reasons that say nothing about live behaviour.
+- `alerts` has `UNIQUE (symbol, ts)` and the writer upserts, so replaying the same offsets
+  rewrites the same alerts instead of piling up duplicates — the property `price_bars`
+  already had.
+- Alerts use a 15-minute per-symbol cooldown; a symbol alerts again inside that window only
+  if severity has *risen*. Without it one real event fires 3-5 alerts in a row (measured:
+  781 of 1,654 candidates, 47%, were such repeats).
+- Scoring runs in its own transaction *after* the bars are committed, and any exception is
+  caught and logged. Bars are the primary product and a model fault must never stop
+  ingestion.
+- The lead-in query in `stream_bars` is anchored on the batch's earliest event time
+  (`ts < min(new.ts)`), not simply the newest rows in the table. Those coincide while the
+  stream only moves forward, but reprocessing a day already in the table otherwise hands
+  the batch lead-in from the *end* of that day, so its first trailing windows are built
+  from too few bars. Found on 9 Nov when streaming and backfill disagreed on 16 Oct; after
+  the fix the two agree bar for bar, which is the regression test.
+- Headlines are matched against the company's aliases before being stored, even when the
+  Google News query already named that company (`common/newsmatch.py`). Google answers a
+  quoted company query with "related coverage" too, so trusting the query filed unrelated
+  stories under a symbol — "USD / INR Exchange Rate Today" arrived under both RELIANCE and
+  TCS, and only 54% of the first 491 rows named their own symbol. On live data the filter
+  drops 120 of 328 Google results (37%). Precision is preferred to reach: a mis-filed
+  headline corrupts that symbol's sentiment average, a missed one only thins it.
+- Alias matching: ALL-UPPERCASE aliases (TCS, RIL, SBI, L&T) match case-sensitively so a
+  lowercase acronym cannot trigger them; everything else matches case-insensitively. Each
+  stock also has an `exclude` list for siblings that share a prefix but trade separately
+  (HDFC Life vs HDFC Bank, Reliance Power vs Reliance Industries, LTIMindtree vs L&T,
+  ITC Hotels vs ITC, Bajaj Auto vs Bajaj Finance). An exclude hit always wins.
+- Bare "Bajaj" and bare "Axis" are deliberately NOT aliases — too many separately listed
+  companies share them.
+- Off-topic headlines are **flagged, never deleted**: `news.relevant` is set by the same
+  matcher, and the API and the sentiment summary read only relevant rows. Deleting was
+  considered and rejected for two reasons — Google News is queried with `when:1d`, so a
+  deleted headline can never be re-fetched, and the off-topic rows are themselves the
+  evidence for the relevance measurement quoted below. Flagging gives the same clean
+  averages, reversibly.
+- `python -m ingestion.news_fetcher --audit` re-checks stored rows and is read-only;
+  `--audit --reclassify` updates the flag. Kept as a command, not ad-hoc SQL, because the
+  aliases will change again. There is deliberately no delete mode.
+- `/sentiment/summary` enforces `relevant` server-side rather than trusting the caller:
+  that average is what objective 3 correlates against price moves, so it must not be
+  possible to request a contaminated one by accident. `/news?relevant_only=false` still
+  returns everything, which is what the relevance measurement is drawn from.
+- `news.sentiment_score` is a **signed polarity**, p(positive) - p(negative) in [-1, 1],
+  not the winning label's confidence. The evaluation correlates sentiment against price
+  moves, which needs one signed axis; a confidence score would make strong-negative and
+  strong-positive look identical. `sentiment_label` keeps FinBERT's argmax.
+
 - ML scoring inside Spark uses `foreachBatch` with pandas + sklearn/PyTorch (no Spark UDFs);
   load models once, not per batch.
 - Trailing indicators (SMA, z-score) read prior bars back from Postgres inside
@@ -33,6 +96,19 @@ The developer is an experienced Android / React Native engineer; data engineerin
   Do NOT change the global nvm default — other projects rely on it.
 - The RN app derives the API host from Expo's `hostUri`, so the same build works on
   simulator and device without editing an IP.
+- The phone runs an Expo **development build**, not Expo Go: Expo Go dropped Android remote
+  push in SDK 53, and objective 5 needs push alerts. `app/android/` is generated by
+  `expo prebuild` and stays gitignored (continuous native generation) — never edit it by
+  hand, it is regenerated.
+- Test device is a Samsung Galaxy A35 (SM-A356E, Android 15) over USB. `adb reverse
+  tcp:8000 tcp:8000` points the phone's localhost at the Mac's API, so the demo does not
+  depend on both being on the same Wi-Fi.
+- The build needs `ANDROID_HOME`, node 22 (`app/.nvmrc`) and JDK 17 set **per command**,
+  not globally — same reason as `common/sparkenv.py`.
+- `SafeAreaView` from `react-native` is a no-op on Android, and Android 15 forces
+  edge-to-edge, so the title drew under the status-bar clock and the last row was clipped
+  by the navigation bar. Fixed with `react-native-safe-area-context`
+  (`SafeAreaProvider` + `edges={["top","bottom"]}`); do not reintroduce the built-in one.
 - API endpoints are plain `def` (not `async def`): psycopg2 blocks, so FastAPI's
   threadpool is correct and an async endpoint would stall the event loop.
 - Spark runs in `local[*]` mode on the Mac, not in Docker. Python 3.11, Java 17, PySpark 3.5.
@@ -42,7 +118,93 @@ The developer is an experienced Android / React Native engineer; data engineerin
   (not Buy/Sell — SEBI rules on investment advice).
 - RN app: Expo, line chart + moving averages first (candlesticks optional),
   polling every 5 s is acceptable before WebSockets. Push via Expo push or FCM.
+- App navigation is a `useState` tab switcher with the symbol detail overlaying it, not a
+  navigation library: four screens one level deep do not justify the dependency, and a
+  native nav library would mean another rebuild.
+- The price chart is hand-drawn in `react-native-svg` (three polylines on a shared scale),
+  not a chart library. It also starts a new subpath wherever `sma_20` is null, so the line
+  is not drawn through its own warm-up period.
+- In the news list the colour follows FinBERT's **label**, not a threshold on the polarity
+  number. Thresholding independently let the two disagree on screen — a headline labelled
+  "Neutral" with polarity +0.18 rendered green, which reads as a rendering fault. The
+  signed number beside the label already carries the strength.
+- The sentiment dot on the price list greys out below |0.15| average polarity: under that
+  FinBERT is mostly saying "neutral", and a strong colour would overstate it.
+- Filters go to the API, sorting stays on the client. Alert severity and sentiment label
+  narrow a set the phone holds only part of (60 of 873 alerts), so filtering client-side
+  would silently filter the page rather than the data. The price list is the whole
+  watchlist — fifteen rows already in memory — so a comparator reorders it instantly where
+  a round trip would add visible delay.
+- `FilterBar` is a wrapping `View`, not a horizontal `ScrollView`. The ScrollView collapsed
+  to less than its content's height inside the flex column and clipped every chip label
+  through the middle; `flexWrap` also degrades better on a narrow screen, where a
+  ScrollView hides chips off-edge instead of showing them.
+- App API helpers take an options object (`fetchAlerts({symbol, severity, limit})`), not
+  positional arguments. These all end with an optional `AbortSignal`, and an omitted middle
+  argument slid the signal into the symbol slot — caught by TypeScript once, and it would
+  not be caught whenever the types happen to line up.
+- Per-symbol alert counts come from `/alerts/summary`, not from tallying the alert rows the
+  phone has loaded: it holds 60 of 873, so a local count would understate most symbols. The
+  badge is coloured by the symbol's *worst* severity, so HDFCBANK (8 MEDIUM, no HIGH) reads
+  amber while the rest read red.
+- Alerts are marked on the symbol chart by event time, and markers whose bar is outside the
+  plotted window are dropped rather than clamped to an edge — clamping would claim an
+  anomaly happened at a time it did not. They draw under the price line so a marker never
+  hides the move it refers to.
+- Chart ranges are 1h / 2h / Day, where Day is 375 bars — one full NSE session
+  (09:15-15:29), so the label is literally true rather than approximately.
+- Pull-to-refresh on the Prices tab refreshes prices, sentiment and alert counts together.
+  Refreshing only the list would leave the dots and badges visibly stale next to
+  freshly-updated numbers. (It was lost on 9 Nov when App.tsx was split into screens, and
+  restored the next day — the screens did not inherit the RefreshControl.)
+- Headlines open in an in-app WebView (`ArticleScreen`), not the browser app. The stored URL
+  is a Google News redirect: news.google.com answers it with HTTP 200 and an **empty body**,
+  then hops to the publisher in JavaScript, which takes two to four seconds. So the spinner
+  is load-bearing — without it the WebView shows a blank page for several seconds and looks
+  broken. `onNavigationStateChange` holds the spinner until the URL leaves news.google.com,
+  rather than clearing when the interstitial itself finishes loading.
+- The WebView surface is **white**, not the app's dark background. Publisher pages are
+  light-themed and many leave the body background unset, so a dark surface shows through
+  behind their dark text and the article renders black-on-black. The app's own chrome around
+  it stays dark. There is also an "Open ↗" escape hatch, because paywalls and consent walls
+  are a fact of news sites.
+- `react-native-webview` 14 ships two disagreeing type declarations — `index.d.ts` says
+  `class WebView` with `goBack()`, `lib/WebView.d.ts` says a plain FunctionComponent with no
+  ref — and under React 19's types the class form makes the props resolve to `never` as soon
+  as a ref is attached. The runtime is a forwardRef exposing those methods, so the component
+  is narrowed to a `WebViewHandle` shape rather than cast to `any`.
+- Hardware back is wired with `BackHandler`: article -> list, symbol -> tabs, tab root ->
+  exits (handler returns false and the OS takes it). Inside an article it first retraces the
+  WebView's own history, so following a link and pressing back returns to the article rather
+  than dumping the reader back to the list. Without any of this the hardware button closed
+  the app from every screen, which on Android reads as broken rather than unfinished.
+- RN 0.88 removed `StyleSheet.absoluteFillObject`, and `absoluteFill` is a registered style
+  ID that cannot be spread — absolute overlays write their own position.
 - Keep every component in its simplest working form first; cut nice-to-haves before evaluation.
+
+## Measured: what the off-topic headlines were doing to sentiment
+Flagging the 224 off-topic rows (9 Nov) moved the per-symbol average polarity enough to
+change the sign for three symbols — the worst possible error for a study that correlates
+sentiment *direction* against price *direction*:
+
+| symbol | relevant / all | clean | contaminated | shift |
+|---|---|---|---|---|
+| LT | 3 / 21 | +0.072 | +0.324 | -0.252 |
+| AXISBANK | 18 / 70 | **+0.217** | **-0.021** | +0.238 |
+| TCS | 16 / 29 | +0.408 | +0.217 | +0.191 |
+| INFY | 13 / 23 | **-0.007** | **+0.167** | -0.174 |
+| ITC | 6 / 22 | **-0.069** | **+0.064** | -0.133 |
+| SUNPHARMA | 0 / 8 | (none) | +0.346 | — |
+
+SUNPHARMA is the clearest case: all eight of its stored headlines were off topic, so its
++0.346 was composed entirely of text about other companies. Worth quoting in the report as
+the reason the relevance filter exists.
+
+## Known gaps
+- Push notifications are not built yet; `alerts` rows exist and `notified_at` stays NULL.
+- SUNPHARMA has no on-topic headlines at all in the stored set, and ITC and LT only a
+  handful, so their sentiment series are too thin to correlate yet. More fetching days,
+  not a code change, is what that needs.
 
 ## Message contract (Kafka topic `ticks`)
 {symbol, ts (bar start, UTC ISO, original market time), open, high, low, close, volume,
@@ -58,13 +220,13 @@ LSTM directional accuracy vs baselines.
 |---|---|---|
 | 1-2 (19-20 Oct) | Docker (Kafka, Postgres), history download, producer (replay+live), news fetcher | **Done** — ran end-to-end on real data 18 Oct |
 | 3 (21 Oct) | Spark Structured Streaming: windows, SMA, volume z-score -> `price_bars` | **Done** — validated against source, 18 Oct |
-| 4 (22 Oct) | Minimal FastAPI + RN screen showing prices (end-to-end) | **Done** — live on simulator, 19 Oct |
-| 5 (23 Oct) | Isolation Forest training notebook | TODO |
-| 6 (24 Oct) | Anomaly scoring in Spark + push alerts; FinBERT job | TODO |
+| 4 (22 Oct) | Minimal FastAPI + RN screen showing prices (end-to-end) | **Done** — live on simulator 19 Oct; re-verified on a physical A35 over USB, 9 Nov |
+| 5 (23 Oct) | Isolation Forest training script (`ml/train_anomaly.py`) | **Done** — fitted on 21,980 bars (8-14 Oct), holdout 5,484; cut-points 0.5/2/5% |
+| 6 (24 Oct) | Anomaly scoring in Spark + push alerts; FinBERT job | **Mostly done** — scoring live in `foreachBatch` (873 alerts backfilled, streaming matches recompute exactly); FinBERT scored all 491 headlines. Push still TODO |
 | 7 (25 Oct) | LSTM training + baselines | TODO |
 | 8 (26 Oct) | LSTM inference in pipeline; outlook label | TODO |
-| 9 (27 Oct) | Full FastAPI (REST + WebSocket) | TODO |
-| 10-11 (28-29 Oct) | Full RN app | TODO |
+| 9 (27 Oct) | Full FastAPI (REST + WebSocket) | **REST done** — `/alerts`, `/news`, `/alerts/summary`, `/sentiment/summary`, with severity / label / symbol filters. WebSocket still TODO; app polls |
+| 10-11 (28-29 Oct) | Full RN app | **Partly done** — tabs with filters, sorting, alert badges, pull-to-refresh and hardware back; symbol detail with ranged SMA chart and alert markers; in-app article reader. Verified on the A35. Forecast and outlook need the LSTM; push TODO |
 | 12 (30 Oct) | Live market-day run, latency logging | TODO |
 | 13-14 (31 Oct-1 Nov) | Evaluation, report, demo video | TODO |
 

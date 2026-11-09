@@ -25,8 +25,5 @@ app/dist/
 app/web-build/
 *.tsbuildinfo
 
-# Local-only pointer to PROJECT.md; kept out of the repo
-CLAUDE.md
-
 # macOS
 .DS_Store
