@@ -1,8 +1,13 @@
-"""Spark Structured Streaming: Kafka `ticks` -> windowed OHLCV + indicators -> Postgres `price_bars`.
+"""Spark Structured Streaming: Kafka `ticks` -> windowed OHLCV + indicators -> Postgres.
+
+Writes `price_bars`, and (Day 6) scores each micro-batch with the Isolation Forest and
+writes `alerts`. Scoring runs in a separate transaction after the bars are committed,
+so a model problem can never cost us the bars, which are the primary product.
 
     python -m spark.stream_bars                          # 1-minute windows, from latest
     python -m spark.stream_bars --from-beginning         # replay the whole topic
     python -m spark.stream_bars --window-minutes 5       # 5-minute bars
+    python -m spark.stream_bars --no-alerts              # bars only, skip scoring
 
 Event-time tumbling windows aggregate incoming bars into OHLCV. Because `ts` carries the
 original market time, windows stay correct no matter how fast the producer replays.
@@ -22,6 +27,7 @@ from psycopg2.extras import execute_values
 
 from common.config import KAFKA_BOOTSTRAP, PG_DSN, TICKS_TOPIC
 from common.sparkenv import configure
+from ml.score_anomaly import DEFAULT_COOLDOWN_MINUTES, DEFAULT_MODEL, AnomalyScorer
 
 configure()
 
@@ -63,20 +69,32 @@ ON CONFLICT (symbol, window_minutes, ts) DO UPDATE SET
     produced_at_ms = EXCLUDED.produced_at_ms, processed_at = EXCLUDED.processed_at
 """
 
+# open/high/low are here for the anomaly features (gap and range); the indicators
+# themselves only need close and volume.
+#
+# `ts < %s` anchors the lead-in to the batch's own earliest event time instead of simply
+# taking the newest rows in the table. Those are the same thing while the stream only ever
+# moves forward, but not when a day already in the table is reprocessed: the newest rows
+# are then from the END of that day, so the batch gets no real lead-in and its first
+# trailing windows are computed from too few bars. Anchoring on event time keeps a replay
+# byte-for-byte identical to the original run.
 HISTORY = """
-SELECT symbol, ts, close, volume FROM (
-    SELECT symbol, ts, close, volume,
+SELECT symbol, ts, open, high, low, close, volume FROM (
+    SELECT symbol, ts, open, high, low, close, volume,
            row_number() OVER (PARTITION BY symbol ORDER BY ts DESC) AS rn
     FROM price_bars
-    WHERE window_minutes = %s AND symbol IN %s
+    WHERE window_minutes = %s AND symbol IN %s AND ts < %s
 ) t WHERE rn <= %s
 """
 
 
-def _read_history(cur, symbols: tuple, window_minutes: int) -> pd.DataFrame:
-    """The most recent LOOKBACK bars per symbol, so rolling windows have a running start."""
-    cur.execute(HISTORY, (window_minutes, symbols, LOOKBACK))
-    hist = pd.DataFrame(cur.fetchall(), columns=["symbol", "ts", "close", "volume"])
+def _read_history(cur, symbols: tuple, window_minutes: int,
+                  before: pd.Timestamp) -> pd.DataFrame:
+    """The LOOKBACK bars per symbol immediately before `before`, as rolling-window lead-in."""
+    cur.execute(HISTORY, (window_minutes, symbols, before.to_pydatetime(), LOOKBACK))
+    hist = pd.DataFrame(
+        cur.fetchall(),
+        columns=["symbol", "ts", "open", "high", "low", "close", "volume"])
     if not hist.empty:
         hist["ts"] = pd.to_datetime(hist["ts"], utc=True)
     return hist
@@ -137,7 +155,7 @@ def _rows_for_insert(enriched: pd.DataFrame, window_minutes: int) -> list[tuple]
     return rows
 
 
-def make_writer(window_minutes: int):
+def make_writer(window_minutes: int, scorer: AnomalyScorer | None):
     """Build the foreachBatch callback. Runs on the driver, once per micro-batch."""
 
     def write_batch(batch_df, batch_id: int) -> None:
@@ -148,16 +166,27 @@ def make_writer(window_minutes: int):
         symbols = tuple(new["symbol"].unique())
 
         with psycopg2.connect(PG_DSN) as conn, conn.cursor() as cur:
-            hist = _read_history(cur, symbols, window_minutes)
+            hist = _read_history(cur, symbols, window_minutes, new['ts'].min())
             enriched = _with_indicators(new, hist)
             execute_values(cur, UPSERT, _rows_for_insert(enriched, window_minutes))
             conn.commit()
+
+        # Separate transaction, and `hist` is reused from memory rather than re-read.
+        alerts = 0
+        if scorer is not None:
+            try:
+                with psycopg2.connect(PG_DSN) as conn, conn.cursor() as cur:
+                    alerts = scorer.score(cur, new, hist)
+                    conn.commit()
+            except Exception as exc:  # noqa: BLE001 - never let scoring stop ingestion
+                print(f"batch {batch_id}: anomaly scoring failed: {exc!r}", flush=True)
 
         lag = ""
         if new["produced_at_ms"].notna().any():
             now_ms = pd.Timestamp.now(tz="UTC").timestamp() * 1000
             lag = f"  lag={int(now_ms - new['produced_at_ms'].max())}ms"
-        print(f"batch {batch_id}: {len(new)} bars, {len(symbols)} symbols, "
+        alert_note = f", {alerts} alerts" if alerts else ""
+        print(f"batch {batch_id}: {len(new)} bars, {len(symbols)} symbols{alert_note}, "
               f"up to {new['ts'].max():%Y-%m-%d %H:%M}{lag}", flush=True)
 
     return write_batch
@@ -188,11 +217,29 @@ def main() -> None:
                     help="read the topic from offset 0 instead of only new messages")
     ap.add_argument("--max-offsets-per-trigger", type=int, default=5000,
                     help="cap messages per micro-batch so a backlog is drained in steps")
+    ap.add_argument("--no-alerts", action="store_true",
+                    help="skip Isolation Forest scoring; write bars only")
+    ap.add_argument("--model", default=DEFAULT_MODEL)
+    ap.add_argument("--cooldown-minutes", type=int, default=DEFAULT_COOLDOWN_MINUTES,
+                    help="suppress repeat alerts per symbol unless severity rises")
     ap.add_argument("--checkpoint", default=None,
                     help="checkpoint dir (default: checkpoints/price_bars_<window>m)")
     args = ap.parse_args()
 
     checkpoint = args.checkpoint or f"checkpoints/price_bars_{args.window_minutes}m"
+
+    scorer = None
+    if not args.no_alerts:
+        scorer = AnomalyScorer(args.model, args.cooldown_minutes)
+        if scorer.window_minutes != args.window_minutes:
+            sys.exit(
+                f"{args.model} was fitted on {scorer.window_minutes}m bars but this job "
+                f"runs {args.window_minutes}m windows. Retrain with "
+                f"`python -m ml.train_anomaly --window-minutes {args.window_minutes}`."
+            )
+        print(f"Anomaly model {args.model} (trained {scorer.trained_at}), "
+              f"{args.cooldown_minutes}m cooldown.", flush=True)
+
     spark = build_session(args.window_minutes)
     spark.sparkContext.setLogLevel("WARN")
 
@@ -236,13 +283,14 @@ def main() -> None:
     query = (
         windowed.writeStream
         .outputMode("append")  # emit a window once the watermark closes it
-        .foreachBatch(make_writer(args.window_minutes))
+        .foreachBatch(make_writer(args.window_minutes, scorer))
         .option("checkpointLocation", checkpoint)
         .trigger(processingTime=f"{args.trigger_seconds} seconds")
         .start()
     )
 
-    print(f"Streaming {TICKS_TOPIC} -> price_bars "
+    print(f"Streaming {TICKS_TOPIC} -> price_bars"
+          f"{'' if scorer is None else ' + alerts'} "
           f"({args.window_minutes}m windows, checkpoint {checkpoint}). Ctrl-C to stop.",
           flush=True)
     try:

@@ -29,7 +29,10 @@ CREATE TABLE IF NOT EXISTS alerts (
     reason      TEXT,
     features    JSONB,
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
-    notified_at TIMESTAMPTZ
+    notified_at TIMESTAMPTZ,
+    -- One alert per bar. Replaying the same offsets must rewrite the same row rather
+    -- than pile up duplicates, the way the price_bars upsert does.
+    UNIQUE (symbol, ts)
 );
 CREATE INDEX IF NOT EXISTS alerts_symbol_ts ON alerts (symbol, ts DESC);
 
@@ -46,8 +49,17 @@ CREATE TABLE IF NOT EXISTS news (
     sentiment_label  TEXT CHECK (sentiment_label IN ('positive','negative','neutral')),
     sentiment_score  DOUBLE PRECISION,
     scored_at        TIMESTAMPTZ,
+    -- Does the headline actually name this symbol's company? The fetcher only inserts
+    -- rows that do, so new rows are TRUE; the column exists because the alias rules change
+    -- and rows stored under older rules have to be re-judged without being destroyed.
+    -- Google News is queried with when:1d, so a deleted headline can never be re-fetched,
+    -- and the off-topic rows are themselves the evidence for the relevance measurement.
+    relevant         BOOLEAN NOT NULL DEFAULT TRUE,
     UNIQUE (symbol, url_hash)
 );
+-- Analysis reads only relevant rows, so make that the cheap path.
+CREATE INDEX IF NOT EXISTS news_relevant ON news (symbol, published_at DESC)
+    WHERE relevant;
 CREATE INDEX IF NOT EXISTS news_symbol_pub ON news (symbol, published_at DESC);
 CREATE INDEX IF NOT EXISTS news_unscored ON news (id) WHERE sentiment_label IS NULL;
 

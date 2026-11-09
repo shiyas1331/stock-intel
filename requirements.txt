@@ -14,3 +14,13 @@ pyspark==3.5.*
 # Day 4 onward: serving API.
 fastapi>=0.115
 uvicorn[standard]>=0.30
+
+# Day 5 onward: anomaly detection (Isolation Forest). joblib persists the fitted
+# pipeline so Spark's foreachBatch can load it once instead of refitting per batch.
+scikit-learn>=1.5
+joblib>=1.4
+
+# Day 6: FinBERT news sentiment. Runs as a periodic job, not inside Spark.
+# Day 7 reuses torch for the LSTM.
+torch>=2.4
+transformers>=4.44
