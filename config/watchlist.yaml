@@ -1,20 +1,92 @@
-# 15 NIFTY 50 stocks. `aliases` are used to match news headlines to a symbol.
+# 15 NIFTY 50 stocks.
+#
+# `aliases` are matched against headline text to decide whether a story is really about
+# this company. Two rules:
+#   * An ALL-UPPERCASE alias (TCS, RIL, HUL, SBI, L&T) is matched case-sensitively, so
+#     "itc" inside an unrelated word or a lowercase acronym does not count.
+#   * Every other alias is matched case-insensitively, on word boundaries.
+#
+# `exclude` lists sibling companies that share a prefix but trade separately — "HDFC Life"
+# is not HDFC Bank, "Reliance Power" is not Reliance Industries, "LTIMindtree" is not L&T.
+# A headline matching an exclude pattern is rejected for that symbol even if an alias also
+# matched, because the exclude is the more specific statement.
+#
+# Deliberately NOT aliases: bare "Bajaj" (Bajaj Auto / Finserv / Housing are separate
+# listed companies) and bare "Axis" (too generic). Precision matters more than reach here:
+# a mis-filed headline corrupts that symbol's sentiment average, while a missed one only
+# makes it thinner.
 stocks:
-  - {symbol: RELIANCE,   yahoo: RELIANCE.NS,   name: Reliance Industries,   aliases: [Reliance Industries, RIL]}
-  - {symbol: TCS,        yahoo: TCS.NS,        name: Tata Consultancy Services, aliases: [Tata Consultancy Services, TCS]}
-  - {symbol: HDFCBANK,   yahoo: HDFCBANK.NS,   name: HDFC Bank,             aliases: [HDFC Bank]}
-  - {symbol: INFY,       yahoo: INFY.NS,       name: Infosys,               aliases: [Infosys]}
-  - {symbol: ICICIBANK,  yahoo: ICICIBANK.NS,  name: ICICI Bank,            aliases: [ICICI Bank]}
-  - {symbol: HINDUNILVR, yahoo: HINDUNILVR.NS, name: Hindustan Unilever,    aliases: [Hindustan Unilever, HUL]}
-  - {symbol: ITC,        yahoo: ITC.NS,        name: ITC,                   aliases: [ITC]}
-  - {symbol: SBIN,       yahoo: SBIN.NS,       name: State Bank of India,   aliases: [State Bank of India, SBI]}
-  - {symbol: BHARTIARTL, yahoo: BHARTIARTL.NS, name: Bharti Airtel,         aliases: [Bharti Airtel, Airtel]}
-  - {symbol: KOTAKBANK,  yahoo: KOTAKBANK.NS,  name: Kotak Mahindra Bank,   aliases: [Kotak Mahindra Bank, Kotak Bank]}
-  - {symbol: LT,         yahoo: LT.NS,         name: Larsen & Toubro,       aliases: [Larsen & Toubro, Larsen and Toubro, L&T]}
-  - {symbol: AXISBANK,   yahoo: AXISBANK.NS,   name: Axis Bank,             aliases: [Axis Bank]}
-  - {symbol: BAJFINANCE, yahoo: BAJFINANCE.NS, name: Bajaj Finance,         aliases: [Bajaj Finance]}
-  - {symbol: MARUTI,     yahoo: MARUTI.NS,     name: Maruti Suzuki,         aliases: [Maruti Suzuki, Maruti]}
-  - {symbol: SUNPHARMA,  yahoo: SUNPHARMA.NS,  name: Sun Pharmaceutical,    aliases: [Sun Pharma, Sun Pharmaceutical]}
+  - symbol: RELIANCE
+    yahoo: RELIANCE.NS
+    name: Reliance Industries
+    aliases: [Reliance Industries, RIL, Reliance, Jio]
+    exclude: [Reliance Power, Reliance Infrastructure, Reliance Infra, Reliance Capital,
+              Reliance Communications, Reliance Home Finance, Reliance Naval]
+  - symbol: TCS
+    yahoo: TCS.NS
+    name: Tata Consultancy Services
+    aliases: [Tata Consultancy Services, TCS]
+  - symbol: HDFCBANK
+    yahoo: HDFCBANK.NS
+    name: HDFC Bank
+    aliases: [HDFC Bank, HDFC]
+    exclude: [HDFC Life, HDFC AMC, HDFC Ergo, HDFC Securities, HDFC Asset Management]
+  - symbol: INFY
+    yahoo: INFY.NS
+    name: Infosys
+    aliases: [Infosys]
+  - symbol: ICICIBANK
+    yahoo: ICICIBANK.NS
+    name: ICICI Bank
+    aliases: [ICICI Bank, ICICI]
+    exclude: [ICICI Prudential, ICICI Lombard, ICICI Securities, ICICI Direct]
+  - symbol: HINDUNILVR
+    yahoo: HINDUNILVR.NS
+    name: Hindustan Unilever
+    aliases: [Hindustan Unilever, HUL, Unilever]
+  - symbol: ITC
+    yahoo: ITC.NS
+    name: ITC
+    aliases: [ITC]
+    exclude: [ITC Hotels]
+  - symbol: SBIN
+    yahoo: SBIN.NS
+    name: State Bank of India
+    aliases: [State Bank of India, State Bank, SBI]
+    exclude: [SBI Life, SBI Card, SBI Cards, SBI Mutual Fund, SBI Funds, SBI General]
+  - symbol: BHARTIARTL
+    yahoo: BHARTIARTL.NS
+    name: Bharti Airtel
+    aliases: [Bharti Airtel, Airtel, Bharti]
+    exclude: [Airtel Africa, Bharti Hexacom]
+  - symbol: KOTAKBANK
+    yahoo: KOTAKBANK.NS
+    name: Kotak Mahindra Bank
+    aliases: [Kotak Mahindra Bank, Kotak Bank, Kotak]
+    exclude: [Kotak Mutual, Kotak AMC, Kotak Life, Kotak Securities]
+  - symbol: LT
+    yahoo: LT.NS
+    name: Larsen & Toubro
+    aliases: [Larsen & Toubro, Larsen and Toubro, Larsen, L&T]
+    exclude: [LTIMindtree, L&T Finance, L&T Technology, LTTS, L&T Foods]
+  - symbol: AXISBANK
+    yahoo: AXISBANK.NS
+    name: Axis Bank
+    aliases: [Axis Bank]
+    exclude: [Axis Mutual, Axis AMC, Axis Max Life, Axis Securities]
+  - symbol: BAJFINANCE
+    yahoo: BAJFINANCE.NS
+    name: Bajaj Finance
+    aliases: [Bajaj Finance]
+    exclude: [Bajaj Finserv, Bajaj Auto, Bajaj Housing, Bajaj Allianz]
+  - symbol: MARUTI
+    yahoo: MARUTI.NS
+    name: Maruti Suzuki
+    aliases: [Maruti Suzuki, Maruti]
+  - symbol: SUNPHARMA
+    yahoo: SUNPHARMA.NS
+    name: Sun Pharmaceutical
+    aliases: [Sun Pharmaceutical, Sun Pharma]
 
 # Market-wide RSS feeds; headlines are matched to symbols via aliases.
 # Verify these URLs still respond before relying on them.
