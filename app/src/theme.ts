@@ -1,0 +1,37 @@
+/** Shared palette. Lived in App.tsx while there was one screen; four screens need it. */
+export const C = {
+  bg: "#0E1116",
+  card: "#171C23",
+  line: "#242B35",
+  text: "#E7ECF2",
+  dim: "#8A95A3",
+  up: "#3FBF86",
+  down: "#F0685E",
+  warn: "#D9A441",
+  high: "#F0685E",
+  medium: "#D9A441",
+  low: "#6E7A89",
+};
+
+export const SEVERITY_COLOR: Record<string, string> = {
+  HIGH: C.high,
+  MEDIUM: C.medium,
+  LOW: C.low,
+};
+
+export const inr = new Intl.NumberFormat("en-IN", {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+/** "14:32" in the phone's own zone — bar timestamps arrive as UTC ISO strings. */
+export function clock(iso: string | null): string {
+  if (!iso) return "—";
+  return new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+export function dayAndClock(iso: string | null): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  return `${d.toLocaleDateString([], { day: "2-digit", month: "short" })} ${clock(iso)}`;
+}

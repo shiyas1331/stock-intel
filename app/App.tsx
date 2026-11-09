@@ -1,68 +1,165 @@
-import { StatusBar } from "expo-status-bar";
+import { useEffect, useState } from "react";
 import {
   ActivityIndicator,
-  FlatList,
-  RefreshControl,
-  SafeAreaView,
+  BackHandler,
+  Pressable,
   StyleSheet,
   Text,
   View,
 } from "react-native";
+import { StatusBar } from "expo-status-bar";
+import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 
-import { API_BASE, Bar } from "./src/api";
+import {
+  API_BASE,
+  NewsItem,
+  SentimentLabel,
+  Severity,
+  fetchAlertSummary,
+  fetchAlerts,
+  fetchNews,
+  fetchSentiment,
+} from "./src/api";
+import { Choice, FilterBar } from "./src/FilterBar";
+import { PRICE_SORTS, PriceSort } from "./src/sorting";
+import { AlertsScreen } from "./src/screens/AlertsScreen";
+import { ArticleScreen } from "./src/screens/ArticleScreen";
+import { NewsScreen } from "./src/screens/NewsScreen";
+import { PricesScreen } from "./src/screens/PricesScreen";
+import { SymbolScreen } from "./src/screens/SymbolScreen";
+import { C, SEVERITY_COLOR, clock } from "./src/theme";
+import { usePolling } from "./src/usePolling";
 import { usePrices } from "./src/usePrices";
 
-const C = {
-  bg: "#0E1116",
-  card: "#171C23",
-  line: "#242B35",
-  text: "#E7ECF2",
-  dim: "#8A95A3",
-  up: "#3FBF86",
-  down: "#F0685E",
-  warn: "#D9A441",
-};
+type Tab = "prices" | "alerts" | "news";
+const TABS: { key: Tab; label: string }[] = [
+  { key: "prices", label: "Prices" },
+  { key: "alerts", label: "Alerts" },
+  { key: "news", label: "News" },
+];
 
-const inr = new Intl.NumberFormat("en-IN", {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
+// null means "no filter", which is why the chip values are nullable.
+const SEVERITIES: Choice<Severity | null>[] = [
+  { value: null, label: "All" },
+  { value: "HIGH", label: "High", tint: SEVERITY_COLOR.HIGH },
+  { value: "MEDIUM", label: "Medium", tint: SEVERITY_COLOR.MEDIUM },
+  { value: "LOW", label: "Low", tint: SEVERITY_COLOR.LOW },
+];
 
-function Row({ bar }: { bar: Bar }) {
-  const change = bar.change_pct;
-  const tone = change == null ? C.dim : change >= 0 ? C.up : C.down;
-  const sign = change != null && change > 0 ? "+" : "";
+const LABELS: Choice<SentimentLabel | null>[] = [
+  { value: null, label: "All" },
+  { value: "positive", label: "Positive", tint: C.up },
+  { value: "negative", label: "Negative", tint: C.down },
+  { value: "neutral", label: "Neutral", tint: C.low },
+];
 
+/**
+ * Android 15 forces edge-to-edge, so the system bars draw over the app and the insets have
+ * to be applied by hand. react-native's own SafeAreaView is a no-op on Android (it only
+ * ever worked on iOS), which put the title under the status-bar clock and clipped the last
+ * row behind the navigation bar.
+ */
+export default function App() {
   return (
-    <View style={styles.row}>
-      <View style={styles.rowLeft}>
-        <Text style={styles.symbol}>{bar.symbol}</Text>
-        <Text style={styles.sub}>
-          {bar.sma_20 != null ? `SMA20 ${inr.format(bar.sma_20)}` : "—"}
-        </Text>
-      </View>
-      <View style={styles.rowRight}>
-        <Text style={styles.price}>₹{inr.format(bar.close)}</Text>
-        <Text style={[styles.change, { color: tone }]}>
-          {change == null ? "—" : `${sign}${change.toFixed(2)}%`}
-        </Text>
-      </View>
-    </View>
+    <SafeAreaProvider>
+      <Shell />
+    </SafeAreaProvider>
   );
 }
 
-export default function App() {
-  const { bars, error, updatedAt, loading, refresh } = usePrices();
+function Shell() {
+  const [tab, setTab] = useState<Tab>("prices");
+  // A selected symbol overlays the tabs rather than replacing them. One piece of state is
+  // enough for this depth; a navigation library would be more moving parts than screens.
+  const [symbol, setSymbol] = useState<string | null>(null);
+  // An open article covers the whole shell, including the header, so the publisher's page
+  // gets the full screen and the app's own chrome does not compete with theirs.
+  const [article, setArticle] = useState<NewsItem | null>(null);
+  const [sort, setSort] = useState<PriceSort>("symbol");
+  const [severity, setSeverity] = useState<Severity | null>(null);
+  const [label, setLabel] = useState<SentimentLabel | null>(null);
+
+  const prices = usePrices();
+  // The filters are in `deps`, so changing a chip refetches at once rather than waiting
+  // out the poll interval.
+  const alerts = usePolling(
+    (s) => fetchAlerts({ severity: severity ?? undefined }, s), [], [severity]);
+  const news = usePolling(
+    (s) => fetchNews({ label: label ?? undefined }, s), [], [label]);
+  const sentiment = usePolling(fetchSentiment, []);
+  const alertSummary = usePolling(fetchAlertSummary, []);
+
+  /**
+   * Android's hardware back must unwind the same way the on-screen "‹ Back" does.
+   * Without this it fell straight through to the OS and closed the app from the symbol
+   * and article screens, which on Android reads as a broken app rather than a missing
+   * feature.
+   *
+   * Returning false hands the press to the next handler and finally to the OS, so at the
+   * tab root back still exits — which is what an Android user expects there. ArticleScreen
+   * registers its own handler for WebView history; being mounted later it is asked first,
+   * and returns false once the page has nowhere left to go back to.
+   */
+  useEffect(() => {
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (article) {
+        setArticle(null);
+        return true;
+      }
+      if (symbol) {
+        setSymbol(null);
+        return true;
+      }
+      return false;
+    });
+    return () => sub.remove();
+  }, [article, symbol]);
+
+  // Pull-to-refresh pulls everything that tab shows, not just its main list: on Prices the
+  // badges and dots come from two other endpoints, and refreshing only the prices would
+  // leave them visibly stale next to freshly updated numbers.
+  const refreshPrices = () => {
+    prices.refresh();
+    sentiment.refresh();
+    alertSummary.refresh();
+  };
+
+  // Alerts and news are historical, so only the price poll says the pipeline is alive.
+  const error = prices.error ?? alerts.error ?? news.error ?? sentiment.error;
+  const booting = prices.loading && prices.bars.length === 0;
+
+  const counts: Record<Tab, number> = {
+    prices: prices.bars.length,
+    alerts: alerts.data.length,
+    news: news.data.length,
+  };
+
+  if (article) {
+    return (
+      <SafeAreaView style={styles.safe} edges={["top", "bottom"]}>
+        <StatusBar style="light" />
+        <ArticleScreen item={article} onClose={() => setArticle(null)} />
+      </SafeAreaView>
+    );
+  }
 
   return (
-    <SafeAreaView style={styles.safe}>
+    <SafeAreaView style={styles.safe} edges={["top", "bottom"]}>
       <StatusBar style="light" />
+
       <View style={styles.header}>
-        <Text style={styles.title}>Stock Intel</Text>
+        {symbol ? (
+          <Pressable onPress={() => setSymbol(null)} hitSlop={12}>
+            <Text style={styles.back}>‹ Back</Text>
+          </Pressable>
+        ) : null}
+        <Text style={styles.title}>{symbol ?? "Stock Intel"}</Text>
         <Text style={styles.headerSub}>
-          {updatedAt
-            ? `Updated ${updatedAt.toLocaleTimeString()} · ${bars.length} symbols`
-            : "Connecting…"}
+          {symbol
+            ? "Price, alerts and headlines"
+            : prices.updatedAt
+              ? `Updated ${clock(prices.updatedAt.toISOString())} · ${prices.bars.length} symbols`
+              : "Connecting…"}
         </Text>
       </View>
 
@@ -75,32 +172,61 @@ export default function App() {
         </View>
       ) : null}
 
-      {loading && bars.length === 0 ? (
+      {symbol ? (
+        <SymbolScreen symbol={symbol} onOpen={setArticle} />
+      ) : booting ? (
         <View style={styles.center}>
           <ActivityIndicator color={C.dim} />
         </View>
       ) : (
-        <FlatList
-          data={bars}
-          keyExtractor={(b) => b.symbol}
-          renderItem={({ item }) => <Row bar={item} />}
-          ItemSeparatorComponent={() => <View style={styles.sep} />}
-          contentContainerStyle={styles.list}
-          refreshControl={
-            <RefreshControl
-              refreshing={false}
-              onRefresh={refresh}
-              tintColor={C.dim}
-            />
-          }
-          ListEmptyComponent={
-            <View style={styles.center}>
-              <Text style={styles.sub}>
-                No bars yet. Run the producer and the Spark job.
-              </Text>
-            </View>
-          }
-        />
+        <>
+          <View style={styles.tabs}>
+            {TABS.map((t) => (
+              <Pressable
+                key={t.key}
+                onPress={() => setTab(t.key)}
+                style={[styles.tab, tab === t.key && styles.tabActive]}
+              >
+                <Text style={[styles.tabText, tab === t.key && styles.tabTextActive]}>
+                  {t.label}
+                  {counts[t.key] ? ` ${counts[t.key]}` : ""}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+
+          {tab === "prices" ? (
+            <>
+              <FilterBar choices={PRICE_SORTS} value={sort} onChange={setSort} />
+              <PricesScreen
+                bars={prices.bars}
+                sentiment={sentiment.data}
+                alerts={alertSummary.data}
+                sort={sort}
+                onSelect={setSymbol}
+                onRefresh={refreshPrices}
+              />
+            </>
+          ) : tab === "alerts" ? (
+            <>
+              <FilterBar choices={SEVERITIES} value={severity} onChange={setSeverity} />
+              <AlertsScreen
+                alerts={alerts.data}
+                onSelect={setSymbol}
+                onRefresh={alerts.refresh}
+              />
+            </>
+          ) : (
+            <>
+              <FilterBar choices={LABELS} value={label} onChange={setLabel} />
+              <NewsScreen
+                news={news.data}
+                onRefresh={news.refresh}
+                onOpen={setArticle}
+              />
+            </>
+          )}
+        </>
       )}
     </SafeAreaView>
   );
@@ -109,41 +235,25 @@ export default function App() {
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: C.bg },
   header: {
-    paddingHorizontal: 20,
-    paddingTop: 12,
-    paddingBottom: 16,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: C.line,
+    paddingHorizontal: 20, paddingTop: 12, paddingBottom: 14,
+    borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.line,
   },
+  back: { color: C.dim, fontSize: 14, marginBottom: 4 },
   title: { color: C.text, fontSize: 26, fontWeight: "600", letterSpacing: -0.4 },
   headerSub: { color: C.dim, fontSize: 13, marginTop: 4 },
   banner: {
-    backgroundColor: "#2A2015",
-    borderLeftWidth: 3,
-    borderLeftColor: C.warn,
-    paddingVertical: 10,
-    paddingHorizontal: 16,
+    backgroundColor: "#2A2015", borderLeftWidth: 3, borderLeftColor: C.warn,
+    paddingVertical: 10, paddingHorizontal: 16,
   },
   bannerTitle: { color: C.warn, fontSize: 13, fontWeight: "600" },
   bannerBody: { color: C.dim, fontSize: 12, marginTop: 2, lineHeight: 17 },
-  list: { paddingVertical: 4 },
-  row: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    paddingHorizontal: 20,
-    paddingVertical: 13,
+  tabs: {
+    flexDirection: "row", gap: 8, paddingHorizontal: 16, paddingVertical: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.line,
   },
-  rowLeft: { gap: 3 },
-  rowRight: { alignItems: "flex-end", gap: 3 },
-  symbol: { color: C.text, fontSize: 16, fontWeight: "500" },
-  sub: { color: C.dim, fontSize: 12 },
-  price: { color: C.text, fontSize: 16, fontVariant: ["tabular-nums"] },
-  change: { fontSize: 13, fontVariant: ["tabular-nums"] },
-  sep: {
-    height: StyleSheet.hairlineWidth,
-    backgroundColor: C.line,
-    marginLeft: 20,
-  },
+  tab: { paddingHorizontal: 14, paddingVertical: 7, borderRadius: 16, backgroundColor: C.card },
+  tabActive: { backgroundColor: C.text },
+  tabText: { color: C.dim, fontSize: 13, fontWeight: "500" },
+  tabTextActive: { color: C.bg },
   center: { paddingTop: 60, alignItems: "center" },
 });

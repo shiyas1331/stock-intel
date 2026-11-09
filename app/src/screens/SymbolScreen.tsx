@@ -1,0 +1,133 @@
+import { useState } from "react";
+import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+
+import { NewsItem, fetchAlerts, fetchNews, fetchSeries } from "../api";
+import { Chart } from "../Chart";
+import { Choice, FilterBar } from "../FilterBar";
+import { C, SEVERITY_COLOR, dayAndClock, inr } from "../theme";
+import { usePolling } from "../usePolling";
+
+type Props = { symbol: string; onOpen: (item: NewsItem) => void };
+
+// Bars to plot. 375 is one full NSE session (09:15-15:29), so "Day" really is a day.
+type Range = "60" | "120" | "375";
+const RANGES: Choice<Range>[] = [
+  { value: "60", label: "1h" },
+  { value: "120", label: "2h" },
+  { value: "375", label: "Day" },
+];
+
+function Legend() {
+  return (
+    <View style={styles.legend}>
+      {[["Close", C.up], ["SMA 5", C.dim], ["SMA 20", C.warn],
+        ["Alert", SEVERITY_COLOR.HIGH]].map(([label, colour]) => (
+        <View key={label} style={styles.legendItem}>
+          <View style={[styles.swatch, { backgroundColor: colour }]} />
+          <Text style={styles.legendText}>{label}</Text>
+        </View>
+      ))}
+    </View>
+  );
+}
+
+export function SymbolScreen({ symbol, onOpen }: Props) {
+  const [range, setRange] = useState<Range>("120");
+  const series = usePolling(
+    (s) => fetchSeries(symbol, Number(range), s), [], [symbol, range]);
+  // Enough to cover the longest range; the chart keeps only those inside its window.
+  const alerts = usePolling((s) => fetchAlerts({ symbol, limit: 60 }, s), [], [symbol]);
+  const news = usePolling((s) => fetchNews({ symbol, limit: 10 }, s), [], [symbol]);
+
+  const bars = series.data;
+  const last = bars.length ? bars[bars.length - 1] : null;
+
+  return (
+    <ScrollView contentContainerStyle={styles.body}>
+      {last ? (
+        <View style={styles.priceBlock}>
+          <Text style={styles.price}>₹{inr.format(last.close)}</Text>
+          <Text style={styles.priceSub}>
+            {bars.length} bars · last {dayAndClock(last.ts)}
+          </Text>
+        </View>
+      ) : null}
+
+      <FilterBar choices={RANGES} value={range} onChange={setRange} />
+      <Chart bars={bars} alerts={alerts.data} />
+      <Legend />
+
+      <Text style={styles.heading}>Recent alerts</Text>
+      {alerts.data.length === 0 ? (
+        <Text style={styles.empty}>None for {symbol}.</Text>
+      ) : (
+        alerts.data.slice(0, 10).map((a) => (
+          <View key={`${a.ts}`} style={styles.alertRow}>
+            <View style={[styles.pill, { backgroundColor: SEVERITY_COLOR[a.severity] }]}>
+              <Text style={styles.pillText}>{a.severity}</Text>
+            </View>
+            <View style={styles.alertBody}>
+              <Text style={styles.alertReason}>{a.reason}</Text>
+              <Text style={styles.alertWhen}>{dayAndClock(a.ts)}</Text>
+            </View>
+          </View>
+        ))
+      )}
+
+      <Text style={styles.heading}>Headlines</Text>
+      {news.data.length === 0 ? (
+        <Text style={styles.empty}>No scored headlines for {symbol}.</Text>
+      ) : (
+        news.data.map((n, i) => (
+          <Pressable
+            key={`${i}-${n.url.slice(-20)}`}
+            onPress={() => onOpen(n)}
+            style={styles.newsRow}
+          >
+            <Text style={styles.newsTitle}>{n.title}</Text>
+            <Text style={styles.newsMeta}>
+              {n.sentiment_label}
+              {n.sentiment_score != null
+                ? ` ${n.sentiment_score >= 0 ? "+" : ""}${n.sentiment_score.toFixed(2)}`
+                : ""}
+              {n.source ? ` · ${n.source}` : ""}
+            </Text>
+          </Pressable>
+        ))
+      )}
+
+      {/* SEBI rules: this is not investment advice, and the app must not imply it is. */}
+      <Text style={styles.disclaimer}>
+        Educational project. Not investment advice.
+      </Text>
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  body: { padding: 20, paddingBottom: 36, gap: 4 },
+  priceBlock: { marginBottom: 10 },
+  price: { color: C.text, fontSize: 30, fontWeight: "600", fontVariant: ["tabular-nums"] },
+  priceSub: { color: C.dim, fontSize: 12, marginTop: 2 },
+  legend: { flexDirection: "row", gap: 16, marginTop: 8, marginBottom: 4 },
+  legendItem: { flexDirection: "row", alignItems: "center", gap: 6 },
+  swatch: { width: 10, height: 2.5, borderRadius: 2 },
+  legendText: { color: C.dim, fontSize: 11 },
+  heading: {
+    color: C.text, fontSize: 13, fontWeight: "600", marginTop: 22, marginBottom: 8,
+    textTransform: "uppercase", letterSpacing: 0.6,
+  },
+  empty: { color: C.dim, fontSize: 12 },
+  alertRow: { flexDirection: "row", gap: 10, paddingVertical: 7, alignItems: "flex-start" },
+  pill: { paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4, marginTop: 1 },
+  pillText: { color: "#0E1116", fontSize: 9, fontWeight: "700" },
+  alertBody: { flex: 1, gap: 2 },
+  alertReason: { color: C.text, fontSize: 13, lineHeight: 18 },
+  alertWhen: { color: C.dim, fontSize: 11, fontVariant: ["tabular-nums"] },
+  newsRow: { paddingVertical: 7, gap: 3 },
+  newsTitle: { color: C.text, fontSize: 13, lineHeight: 18 },
+  newsMeta: { color: C.dim, fontSize: 11, textTransform: "capitalize" },
+  disclaimer: {
+    color: C.dim, fontSize: 11, marginTop: 28, textAlign: "center", fontStyle: "italic",
+  },
+});

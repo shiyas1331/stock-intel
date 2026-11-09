@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "app",
+    "name": "Stock Intel",
     "slug": "app",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -16,7 +16,8 @@
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "package": "com.shiyas.stockintel"
     },
     "web": {
       "favicon": "./assets/favicon.png"

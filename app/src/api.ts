@@ -29,11 +29,109 @@ function resolveApiBase(): string {
 
 export const API_BASE = resolveApiBase();
 
-export async function fetchLatest(signal?: AbortSignal): Promise<Bar[]> {
-  const res = await fetch(`${API_BASE}/prices/latest`, { signal });
+export type Severity = "HIGH" | "MEDIUM" | "LOW";
+export type SentimentLabel = "positive" | "negative" | "neutral";
+
+export type Alert = {
+  symbol: string;
+  ts: string;
+  score: number;
+  severity: Severity;
+  reason: string | null;
+  features: Record<string, number | null> | null;
+  created_at: string;
+};
+
+export type NewsItem = {
+  symbol: string;
+  title: string;
+  source: string | null;
+  url: string;
+  published_at: string | null;
+  sentiment_label: SentimentLabel | null;
+  relevant: boolean;
+  /** Signed polarity in [-1, 1], not the winning label's confidence. */
+  sentiment_score: number | null;
+};
+
+export type AlertSummary = {
+  symbol: string;
+  total: number;
+  high: number;
+  medium: number;
+  low: number;
+  latest_ts: string | null;
+};
+
+export type SentimentSummary = {
+  symbol: string;
+  headlines: number;
+  avg_polarity: number;
+  positive: number;
+  negative: number;
+  neutral: number;
+};
+
+async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, { signal });
   if (!res.ok) {
     throw new Error(`API returned ${res.status}`);
   }
-  const json = (await res.json()) as { bars: Bar[] };
+  return (await res.json()) as T;
+}
+
+/**
+ * Query parameters go in an options object rather than positionally.
+ *
+ * These all end with an optional AbortSignal, and with positional parameters an omitted
+ * middle argument silently slid the signal into the symbol slot — a mistake TypeScript
+ * caught once here and would not catch if the types happened to line up.
+ */
+function query(params: Record<string, string | number | boolean | undefined>): string {
+  const q = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined) q.set(k, String(v));
+  }
+  const s = q.toString();
+  return s ? `?${s}` : "";
+}
+
+export type AlertQuery = { symbol?: string; severity?: Severity; limit?: number };
+export type NewsQuery = { symbol?: string; label?: SentimentLabel; limit?: number };
+
+export async function fetchLatest(signal?: AbortSignal): Promise<Bar[]> {
+  const json = await getJson<{ bars: Bar[] }>("/prices/latest", signal);
   return json.bars;
 }
+
+export async function fetchSeries(symbol: string, limit = 120,
+                                  signal?: AbortSignal): Promise<Bar[]> {
+  const json = await getJson<{ bars: Bar[] }>(
+    `/prices/${encodeURIComponent(symbol)}${query({ limit })}`, signal);
+  return json.bars;
+}
+
+export async function fetchAlerts(q: AlertQuery = {},
+                                  signal?: AbortSignal): Promise<Alert[]> {
+  const json = await getJson<{ alerts: Alert[] }>(
+    `/alerts${query({ limit: 60, ...q })}`, signal);
+  return json.alerts;
+}
+
+export async function fetchNews(q: NewsQuery = {},
+                                signal?: AbortSignal): Promise<NewsItem[]> {
+  const json = await getJson<{ news: NewsItem[] }>(
+    `/news${query({ limit: 60, ...q })}`, signal);
+  return json.news;
+}
+
+export async function fetchAlertSummary(signal?: AbortSignal): Promise<AlertSummary[]> {
+  const json = await getJson<{ symbols: AlertSummary[] }>("/alerts/summary", signal);
+  return json.symbols;
+}
+
+export async function fetchSentiment(signal?: AbortSignal): Promise<SentimentSummary[]> {
+  const json = await getJson<{ symbols: SentimentSummary[] }>("/sentiment/summary", signal);
+  return json.symbols;
+}
+
