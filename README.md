@@ -1,22 +1,38 @@
-# Real-Time Stock Market Intelligence Platform — ingestion layer (Days 1–2)
+# Real-Time Stock Market Intelligence Platform
 
-What's here: Kafka + Postgres via Docker, historical data download, a Kafka producer
-(replay + live modes), a news fetcher (Google News + market RSS), and the full DB schema
-that later stages (Spark, Isolation Forest, FinBERT, LSTM, FastAPI) write into.
+A streaming pipeline from market data to a phone: Kafka and Spark Structured Streaming
+produce windowed OHLCV bars with indicators; three models score them (Isolation Forest for
+anomalies, FinBERT for headline sentiment, an LSTM for short-horizon direction); FastAPI
+serves the result and a React Native app reads it.
 
 ```
-config/watchlist.yaml      15 NIFTY stocks + news aliases + market RSS feeds
-db/schema.sql              price_bars, alerts, news, forecasts (auto-created by Postgres)
-common/                    config, Kafka producer wrapper, bar normalisation
+config/watchlist.yaml      seed stocks + news aliases + market RSS feeds
+db/schema.sql              symbols, price_bars, alerts, news, forecasts
+common/                    config, Kafka producer wrapper, bar normalisation, indicators
+common/symbols.py          DB-backed watchlist (the app can add to it at runtime)
+common/newsmatch.py        decides which headlines actually concern a symbol
 ingestion/download_history.py   yfinance -> data/history/{1m,5m}/SYMBOL.parquet
 ingestion/producer.py           replay / live -> Kafka topic `ticks`
+ingestion/backfill.py           history -> price_bars directly, bypassing Kafka
 ingestion/news_fetcher.py       RSS -> Postgres `news` + Kafka topic `news`
-tools/peek.py                   print messages from a topic
-spark/stream_bars.py            Kafka `ticks` -> windowed OHLCV + indicators -> `price_bars`
-api/main.py                     read-only REST over `price_bars`
+spark/stream_bars.py            Kafka `ticks` -> bars + indicators + alerts + forecasts
+ml/features.py                  the six anomaly features, computed per session
+ml/train_anomaly.py             fits the Isolation Forest, picks severity cut-points
+ml/score_anomaly.py             scores bars -> `alerts` (also runs inside Spark)
+ml/score_sentiment.py           FinBERT over stored headlines -> `news.polarity`
+ml/sequences.py                 builds LSTM windows and the train/test split
+ml/train_lstm.py                LSTM + three baselines + McNemar comparison
+ml/score_forecast.py            direction forecasts -> `forecasts`
+api/main.py                     read-only REST, plus one POST to add a symbol
 app/                            Expo React Native client
+tools/peek.py                   print messages from a topic
+tools/check_api.py              sweep every endpoint and report failures
 common/sparkenv.py              pins Java 17 + venv Python for Spark (project-scoped)
 ```
+
+Days 1–4 below cover the pipeline and the first screen; Days 5–8 cover the three models.
+Measured results — and the places where a result is weaker than it looks — are in
+`PROJECT.md`.
 
 ## Setup (once)
 
@@ -131,7 +147,19 @@ cd app && npm start
 Press `i` for the iOS simulator. `--host 0.0.0.0` on uvicorn matters — bound to localhost
 the simulator reaches it but a physical phone cannot.
 
+Running everything, once the models exist, adds two more:
+
+```bash
+python -m ingestion.news_fetcher --every-minutes 15   # 5. headlines
+python -m ml.score_sentiment --loop --interval 300    # 6. FinBERT
+```
+
+Anomaly scoring and forecasting need no process of their own — the Spark job does both as
+each batch lands.
+
 ### Endpoints
+
+The four the first screen needed:
 
 | Route | Purpose |
 |---|---|
@@ -139,6 +167,30 @@ the simulator reaches it but a physical phone cannot.
 | `GET /symbols` | the watchlist |
 | `GET /prices/latest` | newest bar per symbol, with change % — the app's list screen |
 | `GET /prices/{symbol}?limit=120` | recent bars, oldest first, ready to chart |
+
+The rest, added over Days 6–10:
+
+| Route | Purpose |
+|---|---|
+| `GET /symbols/search` | look up a company or ticker to add |
+| `POST /symbols` | add one to the watchlist, and start its history download |
+| `GET /alerts` | anomaly alerts, filterable by symbol and severity, paged |
+| `GET /alerts/summary` | per-symbol counts by severity, for the list badges |
+| `GET /news` | headlines with sentiment, filterable by symbol and label, paged |
+| `GET /sentiment/summary` | per-symbol average polarity and headline count |
+| `GET /forecasts` | raw direction forecasts |
+| `GET /outlook` | forecast and sentiment combined into one label per symbol |
+| `GET /compare` | several symbols rebased to 100, for the comparison screen |
+| `GET /summary/{symbol}` | the detail page in plain English, assembled server-side |
+
+`/alerts` and `/news` page by keyset — `(ts, id) < (cursor_ts, cursor_id)` — rather than
+`OFFSET`, which would skip or repeat rows as new ones arrive at the head of the list. Both
+return a real `total` alongside the page, because reporting the page size as the total was
+making 2,500 alerts look like 20.
+
+`tools/check_api.py` sweeps all of them and reports any that fail. Worth running after any
+change to the query layer: a pagination change once left `/summary/{symbol}` returning 500
+for every symbol, and the app's own loading text hid it.
 
 ### Node version
 
@@ -163,6 +215,119 @@ survives the laptop changing networks. No IP to edit.
 Spark's 10 s trigger and 2 min watermark dominate; the API is noise by comparison. Day 9's
 WebSocket removes the polling leg, and lowering the trigger shrinks the rest.
 
+## Days 5–6 — anomaly detection and sentiment
+
+```bash
+python -m ml.train_anomaly                      # fit the Isolation Forest
+python -m ml.score_anomaly --backfill           # score every stored bar
+python -m ml.score_sentiment --loop --interval 300   # FinBERT over new headlines
+```
+
+Scoring also runs inside the Spark job, in `foreachBatch`, so live bars raise alerts as
+they land. `--no-alerts` turns that off.
+
+### The features are deliberately dimensionless
+
+`ret_1`, `gap_pct`, `range_pct`, `vol_zscore`, `sma_dev`, `ret_z` — returns and ratios, not
+prices. A ₹260 stock and a ₹11,000 one have to be comparable, or the model learns which
+symbol it is looking at instead of what unusual looks like.
+
+### Why the trailing windows are session-local
+
+The first version was a market-open detector: it flagged the 09:15 bar 55 times more often
+than any other, because an overnight gap looks enormous next to intraday volatility. The
+trailing windows now reset at each session boundary, so a bar is judged against its own
+day. That brought the opening-bar rate down to 4.4x — still elevated, which is correct,
+because the open genuinely is more volatile.
+
+Severity cut-points come from percentiles of the *training* score distribution (0.5 / 2 /
+5%), so "high" means rare against history rather than rare within whatever batch happened
+to arrive.
+
+Alerts are rate-limited to one per symbol per 15 minutes, because a real event spans
+several bars and would otherwise arrive as a burst of near-identical notifications. Live
+scoring seeds that cooldown from the table so it carries across micro-batches; a full
+recompute seeds it empty instead, or it suppresses alerts against the very rows it is
+about to replace and writes fewer than it reports.
+
+### Headline relevance
+
+FinBERT is asked for a signed polarity, `p(positive) − p(negative)`, not its confidence: a
+confidently negative headline and a confidently positive one must not look alike.
+
+Headlines that do not concern the symbol are flagged rather than deleted, so the filter's
+own effect stays measurable. It matters more than it sounds — flagging 224 off-topic rows
+moved three symbols' average polarity across zero, and every one of SUNPHARMA's eight
+stored headlines turned out to be about other companies. The table is in `PROJECT.md`.
+
+## Days 7–8 — forecasting
+
+```bash
+python -m ml.train_lstm                 # LSTM + baselines + McNemar
+python -m ml.score_forecast --backfill  # forecasts for stored bars
+```
+
+Like the anomaly scorer, this also runs live in `foreachBatch`; `--no-forecasts` disables
+it. A 5,153-parameter LSTM over 24 bars of 5-minute data, predicting direction 3 bars
+(15 minutes) ahead, trained on 36,310 windows and tested on the last 9 trading days.
+
+| model | test accuracy | AUC | predicts UP |
+|---|---|---|---|
+| majority class (DOWN) | 51.10% | — | 0.0% |
+| repeat last move | 49.10% | 0.488 | 47.3% |
+| logistic regression | 50.39% | 0.511 | 35.8% |
+| **LSTM** (5,153 params) | **51.83%** | **0.517** | 52.5% |
+
+Topping that table is not the same as being better, because all four are scored on the same
+windows — the comparison is paired, so it needs McNemar's test rather than a look at the
+accuracy column:
+
+| LSTM vs | wins | losses | p | verdict |
+|---|---|---|---|---|
+| majority (DOWN) | 1341 | 1304 | 0.484 | **not significant** |
+| repeat last move | 1822 | 1684 | 0.021 | significant |
+| logistic regression | 866 | 793 | 0.077 | not significant |
+
+**The honest reading: the LSTM beats the naive momentum baseline and is not
+distinguishable from always predicting DOWN.** Its 0.73-point edge over the majority class
+is about one standard error here, and AUC 0.517 is barely above chance.
+
+That is the expected result. Fifteen-minute direction from price history alone is close to
+a coin flip, and a model claiming otherwise on this data would deserve suspicion rather
+than applause. The consequence is a product decision: the app never shows a bare UP/DOWN.
+The outlook card carries the measured accuracy and says in words that the model is not
+significantly better than always guessing DOWN.
+
+## The app
+
+```bash
+cd app && npx expo run:android      # development build, not Expo Go
+```
+
+A development build is required: the app uses `expo-notifications` and
+`react-native-webview`, neither of which Expo Go can load.
+
+| Screen | What it shows |
+|---|---|
+| Prices | the watchlist with sparklines, change %, alert badges; search adds a stock |
+| Outlook | the combined forecast + sentiment label per symbol |
+| Compare | 2–4 stocks rebased to 100, with a comparison table |
+| Alerts | every anomaly, filterable by severity and symbol |
+| News | headlines with sentiment, opening in an in-app reader |
+| Detail | price, outlook, ranged SMA chart with alert markers, and tabs for summary, alerts and headlines |
+
+Notes worth keeping:
+
+- The detail and article screens overlay the tabs rather than replacing them, so returning
+  from a stock keeps the list exactly where it was.
+- Every transition goes through one component (`src/Appear.tsx`) so they stay in step.
+  Tabs cross-fade: fading one out and only then mounting the next left a fifth of a second
+  of blank screen.
+- Collapsing controls still show their current value, so a collapsed filter never hides the
+  fact that it is filtering.
+- Loading states are skeletons shaped like the content they are waiting for, not spinners.
+- Alert notifications deep-link to the symbol they are about.
+
 ## Notes
 
 - Event timestamps (`ts`) are the original market times in both modes, so Spark's event-time
@@ -175,8 +340,16 @@ WebSocket removes the polling leg, and lowering the trigger shrinks the rest.
   `EXTERNAL` listener is advertised as `127.0.0.1` for the same reason.
 - Kafka's log dir is on a named volume (`kafkadata`), so recreating the container keeps the
   topics. `docker compose down -v` still wipes both Kafka and Postgres.
-- News alias matching is keyword-based: "SBI Life" will match SBIN. Tighten aliases in
-  `watchlist.yaml` if a stock picks up noise.
+- Headline matching lives in `common/newsmatch.py`. Uppercase aliases match case-sensitively
+  so "LT" does not catch every "alt"; per-symbol exclude lists override the aliases. A
+  headline that matches nothing is stored and flagged, never dropped — the relevance
+  filter's effect has to stay measurable.
+- The watchlist is a database table, not the YAML file. `config/watchlist.yaml` seeds it on
+  first run; after that the app can add symbols and each carries its own history-download
+  status (pending / ready / failed).
+- Backfilling writes to Postgres directly rather than through Kafka. Spark's watermark
+  drops events older than it, which is exactly what historical data is — a backfill sent
+  through the topic silently loses almost everything.
 - Spark needs nothing exported in your shell. `common/sparkenv.configure()` pins JAVA_HOME
   to Java 17 and points Spark's workers at this venv, scoped to this project — deliberately
   not global, because the machine's default JDK 21 is Android Studio's bundled runtime.
