@@ -108,6 +108,18 @@ WHERE l.rn = 1
 ORDER BY l.symbol
 """
 
+# Last N closes per symbol, oldest first — just enough to draw a sparkline beside each
+# row. Returned with the list rather than as a second endpoint, so the list screen still
+# costs one request.
+SPARKS = """
+SELECT symbol, ts, close FROM (
+    SELECT symbol, ts, close,
+           row_number() OVER (PARTITION BY symbol ORDER BY ts DESC) AS rn
+    FROM price_bars WHERE window_minutes = %(window)s
+) t WHERE rn <= %(points)s
+ORDER BY symbol, ts
+"""
+
 SERIES = """
 SELECT ts, open, high, low, close, volume, sma_5, sma_20, vol_zscore
 FROM price_bars
@@ -306,13 +318,24 @@ def create_symbol(body: NewSymbol, background: BackgroundTasks) -> dict:
 
 
 @app.get("/prices/latest")
-def latest(window_minutes: int = Query(DEFAULT_WINDOW, ge=1)) -> dict:
+def latest(
+    window_minutes: int = Query(DEFAULT_WINDOW, ge=1),
+    spark: int = Query(0, ge=0, le=60,
+                       description="closes per symbol for a sparkline; 0 omits them"),
+) -> dict:
     """The most recent bar for every symbol — what the app's list screen renders."""
     with _cursor() as cur:
         cur.execute(LATEST, (window_minutes,))
         rows = _rows(cur)
+        sparks: dict[str, list[float]] = {}
+        if spark:
+            cur.execute(SPARKS, {"window": window_minutes, "points": spark})
+            for r in _rows(cur):
+                sparks.setdefault(r["symbol"], []).append(r["close"])
     for r in rows:
         r["change_pct"] = _change_pct(r["close"], r.pop("prev_close"))
+        if spark:
+            r["spark"] = sparks.get(r["symbol"], [])
     return {"window_minutes": window_minutes, "count": len(rows), "bars": rows}
 
 

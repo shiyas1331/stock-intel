@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
 import {
-  ActivityIndicator,
   BackHandler,
   Pressable,
   StyleSheet,
@@ -25,6 +24,7 @@ import {
 } from "./src/api";
 import { Choice, FilterBar } from "./src/FilterBar";
 import { PRICE_SORTS, PriceSort } from "./src/sorting";
+import { SkeletonList } from "./src/Skeleton";
 import { AlertsScreen } from "./src/screens/AlertsScreen";
 import { CompareScreen } from "./src/screens/CompareScreen";
 import { ArticleScreen } from "./src/screens/ArticleScreen";
@@ -87,6 +87,36 @@ export default function App() {
   );
 }
 
+/**
+ * Header for an overlaid screen: a back affordance that is actually a target.
+ *
+ * The old "‹ Back" was 11pt text in the corner with a hit area to match. This is a round
+ * 36pt button — above the 44pt-with-hitSlop people can reliably hit — sitting on the same
+ * line as the title rather than stacked above it, so the eye finds the title first and
+ * the control sits where a thumb already is.
+ */
+function ScreenHeader({ title, subtitle, onBack }: {
+  title: string; subtitle?: string; onBack: () => void;
+}) {
+  return (
+    <View style={styles.screenHeader}>
+      <Pressable
+        onPress={onBack}
+        hitSlop={10}
+        accessibilityRole="button"
+        accessibilityLabel="Back"
+        style={({ pressed }) => [styles.backButton, pressed && styles.backPressed]}
+      >
+        <Text style={styles.backChevron}>‹</Text>
+      </Pressable>
+      <View style={styles.screenHeaderText}>
+        <Text style={styles.screenTitle} numberOfLines={1}>{title}</Text>
+        {subtitle ? <Text style={styles.headerSub}>{subtitle}</Text> : null}
+      </View>
+    </View>
+  );
+}
+
 function Shell() {
   const [tab, setTab] = useState<Tab>("prices");
   // A selected symbol overlays the tabs rather than replacing them. One piece of state is
@@ -145,10 +175,17 @@ function Shell() {
         setSymbol(null);
         return true;
       }
+      // Prices is home. From any other tab, back returns there rather than leaving the
+      // app, so a single press never discards what someone was doing. From Prices itself
+      // it falls through and Android closes the app, which is what is expected there.
+      if (tab !== "prices") {
+        setTab("prices");
+        return true;
+      }
       return false;
     });
     return () => sub.remove();
-  }, [article, symbol]);
+  }, [article, symbol, tab]);
 
   // Pull-to-refresh pulls everything that tab shows, not just its main list: on Prices the
   // badges and dots come from two other endpoints, and refreshing only the prices would
@@ -175,32 +212,16 @@ function Shell() {
     news: news.data.length,
   };
 
-  if (article) {
-    return (
-      <SafeAreaView style={styles.safe} edges={["top", "bottom"]}>
-        <StatusBar style="light" />
-        <ArticleScreen item={article} onClose={() => setArticle(null)} />
-      </SafeAreaView>
-    );
-  }
-
   return (
     <SafeAreaView style={styles.safe} edges={["top", "bottom"]}>
       <StatusBar style="light" />
 
       <View style={styles.header}>
-        {symbol ? (
-          <Pressable onPress={() => setSymbol(null)} hitSlop={12}>
-            <Text style={styles.back}>‹ Back</Text>
-          </Pressable>
-        ) : null}
-        <Text style={styles.title}>{symbol ?? "Stock Intel"}</Text>
+        <Text style={styles.title}>Stock Intel</Text>
         <Text style={styles.headerSub}>
-          {symbol
-            ? "Price, alerts and headlines"
-            : prices.updatedAt
-              ? `Updated ${clock(prices.updatedAt.toISOString())} · ${prices.bars.length} symbols`
-              : "Connecting…"}
+          {prices.updatedAt
+            ? `Updated ${clock(prices.updatedAt.toISOString())} · ${prices.bars.length} symbols`
+            : "Connecting…"}
         </Text>
       </View>
 
@@ -213,12 +234,10 @@ function Shell() {
         </View>
       ) : null}
 
-      {symbol ? (
-        <SymbolScreen symbol={symbol} onOpen={setArticle} />
-      ) : booting ? (
-        <View style={styles.center}>
-          <ActivityIndicator color={C.dim} />
-        </View>
+      {booting ? (
+        // A skeleton rather than a spinner: it shows the shape of what is coming, so the
+        // screen does not jump when the first poll lands.
+        <SkeletonList rows={8} />
       ) : (
         <>
           <View style={styles.tabs}>
@@ -280,6 +299,29 @@ function Shell() {
           )}
         </>
       )}
+
+      {/*
+        Detail screens overlay the tabs rather than replacing them. Swapping the tree out
+        unmounted the list, so returning from a stock always landed back at the top —
+        losing the reader's place every time they looked at something. Kept mounted
+        underneath, the FlatList keeps its offset for free.
+      */}
+      {symbol ? (
+        <View style={styles.overlay}>
+          <ScreenHeader
+            title={symbol}
+            subtitle="Price, alerts and headlines"
+            onBack={() => setSymbol(null)}
+          />
+          <SymbolScreen symbol={symbol} onOpen={setArticle} />
+        </View>
+      ) : null}
+
+      {article ? (
+        <View style={styles.overlay}>
+          <ArticleScreen item={article} onClose={() => setArticle(null)} />
+        </View>
+      ) : null}
     </SafeAreaView>
   );
 }
@@ -308,4 +350,24 @@ const styles = StyleSheet.create({
   tabText: { color: C.dim, fontSize: 13, fontWeight: "500" },
   tabTextActive: { color: C.bg },
   center: { paddingTop: 60, alignItems: "center" },
+  overlay: {
+    position: "absolute", top: 0, left: 0, right: 0, bottom: 0,
+    backgroundColor: C.bg,
+  },
+  screenHeader: {
+    flexDirection: "row", alignItems: "center", gap: 12,
+    paddingHorizontal: 16, paddingTop: 10, paddingBottom: 14,
+    borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.line,
+  },
+  screenHeaderText: { flex: 1, gap: 2 },
+  screenTitle: { color: C.text, fontSize: 22, fontWeight: "600", letterSpacing: -0.3 },
+  backButton: {
+    width: 36, height: 36, borderRadius: 18, alignItems: "center",
+    justifyContent: "center", backgroundColor: C.card,
+    borderWidth: StyleSheet.hairlineWidth, borderColor: C.line,
+  },
+  backPressed: { backgroundColor: C.line },
+  backChevron: {
+    color: C.text, fontSize: 24, lineHeight: 26, marginTop: -3, marginLeft: -2,
+  },
 });

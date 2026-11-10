@@ -19,6 +19,7 @@ import {
   addSymbol,
   searchSymbols,
 } from "../api";
+import { Sparkline } from "../Sparkline";
 import { PriceSort, sortBars } from "../sorting";
 import { C, SEVERITY_COLOR, inr } from "../theme";
 
@@ -141,72 +142,83 @@ export function PricesScreen({
   };
 
   return (
-    <FlatList
-      data={ordered}
+    <View style={styles.screen}>
+      {/*
+        Outside the list, so it stays put. As a ListHeaderComponent it scrolled away with
+        the rows, and searching a long list meant scrolling back to the top to retype.
+        The results and the waiting rows stay inside the list, because those are content.
+      */}
+      <View style={styles.searchBar}>
+        <TextInput
+          value={query}
+          onChangeText={(next) => { setQuery(next); setAddError(null); }}
+          placeholder="Search a company or ticker"
+          placeholderTextColor={C.dim}
+          autoCorrect={false}
+          style={styles.input}
+        />
+        {addError ? <Text style={styles.addError}>{addError}</Text> : null}
+      </View>
+
+      <FlatList
+        data={ordered}
       keyExtractor={(b) => b.symbol}
       keyboardShouldPersistTaps="handled"
       ListHeaderComponent={
-        <View style={styles.search}>
-          <TextInput
-            value={query}
-            onChangeText={(next) => { setQuery(next); setAddError(null); }}
-            placeholder="Search a company or ticker"
-            placeholderTextColor={C.dim}
-            autoCorrect={false}
-            style={styles.input}
-          />
-          {addError ? <Text style={styles.addError}>{addError}</Text> : null}
-
-          {needle.length >= 2 ? (
-            <View style={styles.results}>
-              <Text style={styles.resultsHead}>
-                {searching ? "Searching…" : found.length ? "Add a stock" : "No matches"}
-              </Text>
-              {found.map((r) => (
-                <View key={r.yahoo} style={styles.resultRow}>
-                  <View style={styles.resultLeft}>
-                    <Text style={styles.resultName} numberOfLines={1}>{r.name}</Text>
-                    <Text style={styles.resultMeta}>
-                      {r.symbol}{r.exchange ? ` · ${r.exchange}` : ""}
-                    </Text>
+        // undefined, not null — FlatList's prop takes an element or a component.
+        needle.length >= 2 || waiting.length > 0 ? (
+          <View style={styles.headerBlock}>
+            {needle.length >= 2 ? (
+              <View style={styles.results}>
+                <Text style={styles.resultsHead}>
+                  {searching ? "Searching…" : found.length ? "Add a stock" : "No matches"}
+                </Text>
+                {found.map((r) => (
+                  <View key={r.yahoo} style={styles.resultRow}>
+                    <View style={styles.resultLeft}>
+                      <Text style={styles.resultName} numberOfLines={1}>{r.name}</Text>
+                      <Text style={styles.resultMeta}>
+                        {r.symbol}{r.exchange ? ` · ${r.exchange}` : ""}
+                      </Text>
+                    </View>
+                    {r.already_added ? (
+                      <Text style={styles.resultAdded}>on list</Text>
+                    ) : (
+                      <Pressable
+                        onPress={() => add(r)}
+                        disabled={adding !== null}
+                        style={styles.addButton}
+                      >
+                        {adding === r.symbol ? (
+                          <ActivityIndicator color={C.bg} size="small" />
+                        ) : (
+                          <Text style={styles.addText}>Add</Text>
+                        )}
+                      </Pressable>
+                    )}
                   </View>
-                  {r.already_added ? (
-                    <Text style={styles.resultAdded}>on list</Text>
-                  ) : (
-                    <Pressable
-                      onPress={() => add(r)}
-                      disabled={adding !== null}
-                      style={styles.addButton}
-                    >
-                      {adding === r.symbol ? (
-                        <ActivityIndicator color={C.bg} size="small" />
-                      ) : (
-                        <Text style={styles.addText}>Add</Text>
-                      )}
-                    </Pressable>
-                  )}
-                </View>
-              ))}
-            </View>
-          ) : null}
+                ))}
+              </View>
+            ) : null}
 
-          {waiting.map((w) => (
-            <View key={w.symbol} style={styles.waitRow}>
-              <Text style={styles.waitSymbol}>{w.symbol}</Text>
-              <Text
-                style={[styles.waitStatus,
-                        { color: w.status === "failed" ? C.down : C.dim }]}
-                numberOfLines={2}
-              >
-                {w.status === "pending"
-                  ? "downloading history…"
-                  : w.status === "failed"
-                    ? (w.error ?? "could not fetch history")
-                    : "waiting for the first bars"}
-              </Text>
-            </View>
-          ))}
-        </View>
+            {waiting.map((w) => (
+              <View key={w.symbol} style={styles.waitRow}>
+                <Text style={styles.waitSymbol}>{w.symbol}</Text>
+                <Text
+                  style={[styles.waitStatus,
+                          { color: w.status === "failed" ? C.down : C.dim }]}
+                  numberOfLines={2}
+                >
+                  {w.status === "pending"
+                    ? "downloading history…"
+                    : w.status === "failed"
+                      ? (w.error ?? "could not fetch history")
+                      : "waiting for the first bars"}
+                </Text>
+              </View>
+            ))}
+          </View>
+        ) : undefined
       }
       ItemSeparatorComponent={() => <View style={styles.sep} />}
       renderItem={({ item }) => {
@@ -227,6 +239,9 @@ export function PricesScreen({
               <Text style={styles.sub}>
                 {item.sma_20 != null ? `SMA20 ${inr.format(item.sma_20)}` : "—"}
               </Text>
+            </View>
+            <View style={styles.sparkBox}>
+              <Sparkline points={item.spark ?? []} />
             </View>
             <View style={styles.right}>
               <Text style={styles.price}>₹{inr.format(item.close)}</Text>
@@ -249,8 +264,9 @@ export function PricesScreen({
             </Text>
           </View>
         )
-      }
-    />
+        }
+      />
+    </View>
   );
 }
 
@@ -261,11 +277,18 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20, paddingVertical: 13,
   },
   rowPressed: { backgroundColor: C.card },
-  left: { gap: 3 },
+  left: { gap: 3, flex: 1 },
   right: { alignItems: "flex-end", gap: 3 },
   symbolRow: { flexDirection: "row", alignItems: "center", gap: 7 },
   symbol: { color: C.text, fontSize: 16, fontWeight: "500" },
   dot: { width: 7, height: 7, borderRadius: 4 },
+  // Framed and spaced. Bare, the line sat hard against the price and read as part of the
+  // number; the card gives it its own ground and keeps the two columns apart.
+  sparkBox: {
+    backgroundColor: C.card, borderRadius: 8, paddingHorizontal: 6, paddingVertical: 4,
+    marginHorizontal: 14,
+    borderWidth: StyleSheet.hairlineWidth, borderColor: C.line,
+  },
   badge: {
     minWidth: 20, paddingHorizontal: 5, paddingVertical: 1, borderRadius: 9,
     borderWidth: 1, alignItems: "center",
@@ -276,7 +299,12 @@ const styles = StyleSheet.create({
   change: { fontSize: 13, fontVariant: ["tabular-nums"] },
   sep: { height: StyleSheet.hairlineWidth, backgroundColor: C.line, marginLeft: 20 },
   center: { paddingTop: 60, alignItems: "center" },
-  search: { paddingHorizontal: 16, paddingTop: 10, paddingBottom: 4, gap: 8 },
+  screen: { flex: 1 },
+  searchBar: {
+    paddingHorizontal: 16, paddingTop: 10, paddingBottom: 10, gap: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.line,
+  },
+  headerBlock: { paddingHorizontal: 16, paddingTop: 8, gap: 2 },
   input: {
     backgroundColor: C.card, borderRadius: 10, paddingHorizontal: 13, paddingVertical: 10,
     color: C.text, fontSize: 14,

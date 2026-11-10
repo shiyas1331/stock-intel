@@ -12,6 +12,8 @@ export type Bar = {
   sma_20: number | null;
   vol_zscore: number | null;
   change_pct: number | null;
+  /** Recent closes, oldest first, for the row's sparkline. */
+  spark?: number[];
 };
 
 /**
@@ -166,8 +168,10 @@ function query(params: Record<string, string | number | boolean | undefined>): s
 export type AlertQuery = { symbol?: string; severity?: Severity; limit?: number };
 export type NewsQuery = { symbol?: string; label?: SentimentLabel; limit?: number };
 
-export async function fetchLatest(signal?: AbortSignal): Promise<Bar[]> {
-  const json = await getJson<{ bars: Bar[] }>("/prices/latest", signal);
+/** `spark` asks for recent closes per symbol; the list draws them beside each row. */
+export async function fetchLatest(signal?: AbortSignal, spark = 24): Promise<Bar[]> {
+  const json = await getJson<{ bars: Bar[] }>(
+    `/prices/latest${query({ spark })}`, signal);
   return json.bars;
 }
 
