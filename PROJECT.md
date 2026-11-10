@@ -180,6 +180,47 @@ The developer is an experienced Android / React Native engineer; data engineerin
   the app from every screen, which on Android reads as broken rather than unfinished.
 - RN 0.88 removed `StyleSheet.absoluteFillObject`, and `absoluteFill` is a registered style
   ID that cannot be spread — absolute overlays write their own position.
+- The forecast model trains from `data/history/5m`, not `price_bars`. The table holds only
+  1-minute rows, and the saved 5-minute history covers 60 trading days against the
+  1-minute history's 7 — for a sequence model that outweighs reading through the live
+  table. Day 8 inference must read `price_bars`, so the pipeline needs a
+  `--window-minutes 5` run before then.
+- Forecast sequences reuse `ml/features.py`, so both ML layers share one feature
+  definition. A window and its label stay inside one trading session: a window spanning
+  the overnight break would feed the model a 17-hour jump as if it were five minutes.
+- Windows are built by position and then checked against the clock — a window whose span
+  is not exactly `(seq_len - 1) x window_minutes` is dropped. The session splitter should
+  already guarantee contiguity; the check is there because "should" is not "does". It
+  currently drops none, which is the useful result.
+- Flat windows (close unchanged over the horizon) are dropped rather than forced into a
+  class: 1,072 of them, and labelling them would teach the model to call direction on bars
+  that had none.
+- The split is by whole trading day, never random. Consecutive windows overlap by 23 of
+  24 bars, so a random split puts near-copies in train and test and the test score stops
+  meaning anything.
+- Model selection is on validation **AUC**, not accuracy. At these odds accuracy turns on
+  a handful of borderline windows and would pick a model by luck.
+- The 5-minute replay starts Spark from **latest** offsets, not `--from-beginning`. The
+  topic still held 1-minute messages for 16 Oct, and a 5-minute window job would have
+  aggregated those alongside the new 5-minute bars, double-counting volume for that day.
+- The history read widens to whatever the deepest consumer needs: indicators want 20 bars,
+  the direction model wants its 24-bar window plus the feature warm-up. One read at the
+  widest depth beats two queries over overlapping ranges.
+- Both models check their bar width against the job's and exit if it differs. A 1-minute
+  anomaly model asked to read 5-minute bars would otherwise fail silently rather than
+  loudly, which is the expensive kind of wrong.
+- Training writes `models/forecast_lstm.json` beside the checkpoint, and the API reads
+  that rather than importing torch to quote one number. The sidecar is tracked in git
+  (unlike the weights) because it records the measured evaluation.
+- The outlook label weights forecast and sentiment equally on paper, but the forecast's
+  tilt is small by construction — `prob_up` sits near 0.5 — so sentiment dominates in
+  practice. That is the right balance while the forecast is not significantly better than
+  a constant, and the components are returned beside the label so a reader can see which
+  signal moved it.
+- The app shows the forecast **with its measured accuracy next to it**, on both the Outlook
+  tab and the symbol card, including the words "not significantly better than always
+  predicting DOWN". A bare Bullish/Bearish pill would claim more than the pipeline can
+  support, and an examiner reading the evaluation chapter would notice the mismatch.
 - Keep every component in its simplest working form first; cut nice-to-haves before evaluation.
 
 ## Measured: what the off-topic headlines were doing to sentiment
@@ -199,6 +240,37 @@ sentiment *direction* against price *direction*:
 SUNPHARMA is the clearest case: all eight of its stored headlines were off topic, so its
 +0.346 was composed entirely of text about other companies. Worth quoting in the report as
 the reason the relevance filter exists.
+
+## Measured: does the forecast beat its baselines?
+Day 7, on 36,310 windows of 5-minute bars (60 trading days, 15 symbols), predicting
+direction 3 bars (15 min) ahead. Test set is the last 9 trading days, 5,041 windows.
+
+| model | test accuracy | AUC | predicts UP |
+|---|---|---|---|
+| majority class (DOWN) | 51.10% | — | 0.0% |
+| repeat last move | 49.10% | 0.488 | 47.3% |
+| logistic regression | 50.39% | 0.511 | 35.8% |
+| **LSTM** (5,153 params) | **51.83%** | **0.517** | 52.5% |
+
+The LSTM is top of the table, but comparing accuracies is the wrong test: all four are
+scored on the same windows, so the comparison is paired. McNemar, exact:
+
+| LSTM vs | wins | losses | p | verdict |
+|---|---|---|---|---|
+| majority (DOWN) | 1341 | 1304 | 0.484 | **not significant** |
+| repeat last move | 1822 | 1684 | 0.021 | significant |
+| logistic regression | 866 | 793 | 0.077 | not significant |
+
+**The honest reading: the LSTM beats the naive momentum baseline, and is not
+distinguishable from simply always predicting DOWN.** Its 0.73-point edge over the
+majority class is roughly one standard error on this sample. AUC 0.517 is barely above
+chance. This is the expected result — 15-minute direction from price history alone is
+close to a coin flip, and a model that claimed otherwise on this data would be
+suspicious rather than impressive.
+
+Consequences for Day 8: the outlook label must not present the forecast as more than it
+is, and the app should show it with its measured accuracy beside it rather than as a bare
+UP/DOWN. Adding sentiment as a feature is the obvious next experiment if time allows.
 
 ## Known gaps
 - Push notifications are not built yet; `alerts` rows exist and `notified_at` stays NULL.
@@ -223,8 +295,8 @@ LSTM directional accuracy vs baselines.
 | 4 (22 Oct) | Minimal FastAPI + RN screen showing prices (end-to-end) | **Done** — live on simulator 19 Oct; re-verified on a physical A35 over USB, 9 Nov |
 | 5 (23 Oct) | Isolation Forest training script (`ml/train_anomaly.py`) | **Done** — fitted on 21,980 bars (8-14 Oct), holdout 5,484; cut-points 0.5/2/5% |
 | 6 (24 Oct) | Anomaly scoring in Spark + push alerts; FinBERT job | **Mostly done** — scoring live in `foreachBatch` (873 alerts backfilled, streaming matches recompute exactly); FinBERT scored all 491 headlines. Push still TODO |
-| 7 (25 Oct) | LSTM training + baselines | TODO |
-| 8 (26 Oct) | LSTM inference in pipeline; outlook label | TODO |
+| 7 (25 Oct) | LSTM training + baselines | **Done** — 36,310 windows, 60 days of 5m bars; LSTM 51.83% vs 51.10% majority, not significant (McNemar p=0.48). Measured, see above |
+| 8 (26 Oct) | LSTM inference in pipeline; outlook label | **Done** — 65,792 5m bars ingested, 40,112 forecasts; live scoring in `foreachBatch` verified; `/forecasts` + `/outlook`; Outlook tab and symbol card on the A35 |
 | 9 (27 Oct) | Full FastAPI (REST + WebSocket) | **REST done** — `/alerts`, `/news`, `/alerts/summary`, `/sentiment/summary`, with severity / label / symbol filters. WebSocket still TODO; app polls |
 | 10-11 (28-29 Oct) | Full RN app | **Partly done** — tabs with filters, sorting, alert badges, pull-to-refresh and hardware back; symbol detail with ranged SMA chart and alert markers; in-app article reader. Verified on the A35. Forecast and outlook need the LSTM; push TODO |
 | 12 (30 Oct) | Live market-day run, latency logging | TODO |
