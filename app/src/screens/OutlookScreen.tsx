@@ -3,6 +3,7 @@ import { useMemo } from "react";
 import { FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from "react-native";
 
 import { ModelMeta, Outlook } from "../api";
+import { Arrow, Mood, ProbBar } from "../OutlookIcons";
 import { Palette, outlookColor, useTheme } from "../theme";
 
 type Props = {
@@ -54,29 +55,73 @@ export function OutlookScreen({ outlook, model, disclaimer, onSelect, onRefresh 
       }
       renderItem={({ item }) => {
         const tone = outlookColor(C, item.label);
+        const up = item.forecast?.direction === "UP";
+        const polarity = item.sentiment?.avg_polarity ?? 0;
+        // The same cut-points the API labels headlines with, so the face on this row and
+        // the word on the news row never disagree about the same number.
+        const mood = polarity > 0.05 ? "positive" : polarity < -0.05 ? "negative"
+                                                                    : "neutral";
+        const moodTone = polarity > 0.05 ? C.up : polarity < -0.05 ? C.down : C.dim;
         return (
           <Pressable
             onPress={() => onSelect(item.symbol)}
             style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
           >
-            <View style={styles.head}>
-              <View style={styles.headLeft}>
-                <Text style={styles.symbol}>{item.symbol}</Text>
-                <Text style={styles.name} numberOfLines={1}>{item.name}</Text>
+            {/*
+              A coloured edge rather than a tinted row. Washing the whole row in green or
+              red would say the verdict is worth more than it is — this model is not
+              significantly better than always guessing DOWN — and sixteen tinted rows
+              in a column stop reading as information at all.
+            */}
+            <View style={[styles.edge, { backgroundColor: tone }]} />
+
+            <View style={styles.body}>
+              <View style={styles.head}>
+                <View style={styles.headLeft}>
+                  <Text style={styles.symbol}>{item.symbol}</Text>
+                  <Text style={styles.name} numberOfLines={1}>{item.name}</Text>
+                </View>
+                <View style={[styles.pill, { borderColor: tone, backgroundColor: tone + "1A" }]}>
+                  <Text style={[styles.pillText, { color: tone }]}>{item.label}</Text>
+                </View>
               </View>
-              <View style={[styles.pill, { borderColor: tone }]}>
-                <Text style={[styles.pillText, { color: tone }]}>{item.label}</Text>
+
+              <View style={styles.signals}>
+                <View style={styles.signal}>
+                  {item.forecast ? (
+                    <>
+                      <Arrow up={up} color={up ? C.up : C.down} />
+                      <Text style={[styles.signalValue, { color: up ? C.up : C.down }]}>
+                        {(item.forecast.prob_up * 100).toFixed(0)}%
+                      </Text>
+                      <ProbBar
+                        probUp={item.forecast.prob_up}
+                        color={up ? C.up : C.down}
+                        line={C.line}
+                      />
+                    </>
+                  ) : (
+                    <Text style={styles.absent}>no forecast</Text>
+                  )}
+                </View>
+
+                <View style={styles.signal}>
+                  {item.sentiment ? (
+                    <>
+                      <Mood tone={mood} color={moodTone} />
+                      <Text style={[styles.signalValue, { color: moodTone }]}>
+                        {polarity >= 0 ? "+" : ""}{polarity.toFixed(2)}
+                      </Text>
+                      <Text style={styles.signalMeta}>
+                        {item.sentiment.headlines}
+                      </Text>
+                    </>
+                  ) : (
+                    <Text style={styles.absent}>no news</Text>
+                  )}
+                </View>
               </View>
             </View>
-            <Text style={styles.components}>
-              {item.forecast
-                ? `forecast ${item.forecast.direction} ${(item.forecast.prob_up * 100).toFixed(0)}%`
-                : "no forecast"}
-              {"   ·   "}
-              {item.sentiment
-                ? `news ${item.sentiment.avg_polarity >= 0 ? "+" : ""}${item.sentiment.avg_polarity.toFixed(2)} (${item.sentiment.headlines})`
-                : "no news"}
-            </Text>
           </Pressable>
         );
       }}
@@ -98,8 +143,10 @@ const makeStyles = (C: Palette) => StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.line,
   },
   noteText: { color: C.dim, fontSize: 11.5, lineHeight: 16 },
-  row: { paddingHorizontal: 20, paddingVertical: 13, gap: 6 },
+  row: { flexDirection: "row", alignItems: "stretch" },
   rowPressed: { backgroundColor: C.card },
+  edge: { width: 3 },
+  body: { flex: 1, paddingHorizontal: 17, paddingVertical: 13, gap: 9 },
   head: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 },
   headLeft: { flexDirection: "row", alignItems: "baseline", gap: 8, flex: 1 },
   symbol: { color: C.text, fontSize: 16, fontWeight: "500" },
@@ -108,7 +155,15 @@ const makeStyles = (C: Palette) => StyleSheet.create({
     paddingHorizontal: 9, paddingVertical: 3, borderRadius: 11, borderWidth: 1,
   },
   pillText: { fontSize: 11, fontWeight: "700", letterSpacing: 0.2 },
-  components: { color: C.dim, fontSize: 12, fontVariant: ["tabular-nums"] },
+  // Two fixed-width columns, so the arrows and faces line up down the list and can be
+  // compared between symbols without reading every row.
+  signals: { flexDirection: "row", gap: 18 },
+  signal: { flexDirection: "row", alignItems: "center", gap: 6, minWidth: 128 },
+  signalValue: {
+    fontSize: 12.5, fontWeight: "600", fontVariant: ["tabular-nums"], minWidth: 36,
+  },
+  signalMeta: { color: C.dim, fontSize: 11, fontVariant: ["tabular-nums"] },
+  absent: { color: C.dim, fontSize: 12, fontStyle: "italic" },
   sep: { height: StyleSheet.hairlineWidth, backgroundColor: C.line, marginLeft: 20 },
   center: { paddingTop: 60, alignItems: "center", paddingHorizontal: 32 },
 });

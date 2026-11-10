@@ -1,7 +1,6 @@
 import { ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
-  Alert,
   FlatList,
   Pressable,
   RefreshControl,
@@ -20,6 +19,8 @@ import {
   removeSymbol,
   searchSymbols,
 } from "../api";
+import { ConfirmDialog } from "../ConfirmDialog";
+import { SwipeRow } from "../SwipeRow";
 import { Sparkline } from "../Sparkline";
 import { PriceSort, sortBars } from "../sorting";
 import { Palette, inr, severityColor, useTheme } from "../theme";
@@ -86,6 +87,8 @@ export function PricesScreen({
   const styles = useMemo(() => makeStyles(C), [C]);
 
   const [adding, setAdding] = useState<string | null>(null);
+  // The symbol the confirmation is asking about; null when it is closed.
+  const [pendingRemove, setPendingRemove] = useState<string | null>(null);
   const [addError, setAddError] = useState<string | null>(null);
   const [found, setFound] = useState<SymbolSearchResult[]>([]);
   const [searching, setSearching] = useState(false);
@@ -144,28 +147,16 @@ export function PricesScreen({
     return () => clearTimeout(timer);
   }, [needle]);
 
-  const confirmRemove = (symbol: string) => {
-    Alert.alert(
-      `Remove ${symbol}?`,
-      "It comes off the watchlist and out of the lists. Its price history, alerts and " +
-      "headlines are kept, so adding it back restores everything.",
-      [
-        { text: "Cancel", style: "cancel" },
-        {
-          text: "Remove",
-          style: "destructive",
-          onPress: async () => {
-            try {
-              await removeSymbol(symbol);
-              onRefresh();
-            } catch (err) {
-              Alert.alert("Could not remove it",
-                          err instanceof Error ? err.message : String(err));
-            }
-          },
-        },
-      ],
-    );
+  const doRemove = async () => {
+    const symbol = pendingRemove;
+    setPendingRemove(null);
+    if (!symbol) return;
+    try {
+      await removeSymbol(symbol);
+      onRefresh();
+    } catch (err) {
+      setAddError(err instanceof Error ? err.message : String(err));
+    }
   };
 
   const add = async (result: SymbolSearchResult) => {
@@ -259,12 +250,13 @@ export function PricesScreen({
         const tone = change == null ? C.dim : change >= 0 ? C.up : C.down;
         const sign = change != null && change > 0 ? "+" : "";
         return (
+          <SwipeRow onAction={() => setPendingRemove(item.symbol)}>
           <Pressable
             onPress={() => onSelect(item.symbol)}
-            // Long-press rather than a delete button on every row: removing a stock is
-            // rare next to opening one, and a row this dense has no room for a control
-            // that would be pressed by accident more often than on purpose.
-            onLongPress={() => confirmRemove(item.symbol)}
+            // Long-press as well as the swipe. The swipe is the one people reach for,
+            // but it is invisible until tried, and a list anyone can scroll past without
+            // discovering how to edit it needs a second way in.
+            onLongPress={() => setPendingRemove(item.symbol)}
             delayLongPress={450}
             style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
           >
@@ -288,6 +280,7 @@ export function PricesScreen({
               </Text>
             </View>
           </Pressable>
+          </SwipeRow>
         );
       }}
       ListEmptyComponent={
@@ -303,6 +296,17 @@ export function PricesScreen({
           </View>
         )
         }
+      />
+
+      <ConfirmDialog
+        visible={pendingRemove !== null}
+        title={`Remove ${pendingRemove ?? ""}?`}
+        body={"It comes off the watchlist and out of every list. Its price history, " +
+              "alerts and headlines are kept, so adding it back restores everything."}
+        confirmLabel="Remove"
+        destructive
+        onConfirm={doRemove}
+        onCancel={() => setPendingRemove(null)}
       />
     </View>
   );
