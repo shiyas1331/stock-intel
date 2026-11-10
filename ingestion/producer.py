@@ -52,7 +52,8 @@ def load_history(interval: str, symbols: list[str], date: str | None) -> pd.Data
     return df.sort_values(["ts", "symbol"]).reset_index(drop=True)
 
 
-def replay(producer: JsonProducer, df: pd.DataFrame, speed: float, loop: bool, max_messages: int | None):
+def replay(producer: JsonProducer, df: pd.DataFrame, speed: float, loop: bool,
+           max_messages: int | None, interval_minutes: int = 1):
     print(f"Replaying {len(df)} bars, {df.ts.min()} -> {df.ts.max()}, speed={f'{speed}x' if speed else 'max'}")
     while _running:
         prev_ts = None
@@ -63,7 +64,7 @@ def replay(producer: JsonProducer, df: pd.DataFrame, speed: float, loop: bool, m
                 gap = min((ts - prev_ts).total_seconds(), MAX_GAP_SECONDS)
                 time.sleep(gap / speed)
             for row in group.itertuples(index=False):
-                producer.send(TICKS_TOPIC, row.symbol, bar_to_message(row, "replay"))
+                producer.send(TICKS_TOPIC, row.symbol, bar_to_message(row, "replay", interval_minutes))
                 if max_messages and producer.sent >= max_messages:
                     return
             prev_ts = ts
@@ -73,7 +74,7 @@ def replay(producer: JsonProducer, df: pd.DataFrame, speed: float, loop: bool, m
             break
 
 
-def live(producer: JsonProducer, stocks: list[dict], poll_seconds: int, ignore_hours: bool):
+def live(producer: JsonProducer, stocks: list[dict], poll_seconds: int, ignore_hours: bool, interval_minutes: int = 1):
     import yfinance as yf
 
     tickers = [s["yahoo"] for s in stocks]
@@ -103,7 +104,7 @@ def live(producer: JsonProducer, stocks: list[dict], poll_seconds: int, ignore_h
                 if cutoff is not None:
                     df = df[df.ts > cutoff]
                 for row in df.itertuples(index=False):
-                    producer.send(TICKS_TOPIC, row.symbol, bar_to_message(row, "yfinance"))
+                    producer.send(TICKS_TOPIC, row.symbol, bar_to_message(row, "yfinance", interval_minutes))
                     new_total += 1
                 if len(df):
                     last_seen[s["symbol"]] = df.ts.max()
@@ -137,13 +138,19 @@ def main():
         wanted = {s.upper() for s in args.symbols}
         stocks = [s for s in stocks if s["symbol"] in wanted]
 
+    # Stamped onto every message so a Spark job can tell 1-minute bars from 5-minute ones
+    # on a shared topic. Live polling only ever produces 1-minute bars.
+    interval_minutes = int(args.interval.rstrip("m")) if args.mode == "replay" else 1
+
     producer = JsonProducer(KAFKA_BOOTSTRAP, dry_run=args.dry_run)
     try:
         if args.mode == "replay":
             df = load_history(args.interval, [s["symbol"] for s in stocks], args.date)
-            replay(producer, df, args.speed, args.loop, args.max_messages)
+            replay(producer, df, args.speed, args.loop, args.max_messages,
+                   interval_minutes)
         else:
-            live(producer, stocks, args.poll_seconds, args.ignore_hours)
+            live(producer, stocks, args.poll_seconds, args.ignore_hours,
+                 interval_minutes)
     finally:
         producer.flush()
         print(f"Done. sent={producer.sent} failed={producer.failed}")

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
@@ -10,7 +10,15 @@ import {
   View,
 } from "react-native";
 
-import { AlertSummary, Bar, SentimentSummary, SymbolRow, addSymbol } from "../api";
+import {
+  AlertSummary,
+  Bar,
+  SentimentSummary,
+  SymbolRow,
+  SymbolSearchResult,
+  addSymbol,
+  searchSymbols,
+} from "../api";
 import { PriceSort, sortBars } from "../sorting";
 import { C, SEVERITY_COLOR, inr } from "../theme";
 
@@ -58,8 +66,11 @@ export function PricesScreen({
   bars, sentiment, alerts, sort, symbols, onSelect, onRefresh,
 }: Props) {
   const [query, setQuery] = useState("");
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState<string | null>(null);
   const [addError, setAddError] = useState<string | null>(null);
+  const [found, setFound] = useState<SymbolSearchResult[]>([]);
+  const [searching, setSearching] = useState(false);
+  const inFlight = useRef<AbortController | null>(null);
 
   const polarity = new Map(sentiment.map((s) => [s.symbol, s.avg_polarity]));
   const alertBy = new Map(alerts.map((a) => [a.symbol, a]));
@@ -80,19 +91,52 @@ export function PricesScreen({
 
   const known = useMemo(
     () => new Set(symbols.map((s) => s.symbol)), [symbols]);
-  const canAdd = needle.length >= 2 && !known.has(needle) && ordered.length === 0;
 
-  const submit = async () => {
-    setAdding(true);
+  /**
+   * Look the typed text up as a company name, debounced.
+   *
+   * Typing a name used to be a dead end: the add endpoint wants an exchange ticker, so
+   * "TATA POWER" was rejected for the space while the actual symbol, TATAPOWER, was
+   * nowhere on screen. Searching turns the name into the ticker, which is the only way a
+   * user who does not already know the symbol can add anything.
+   */
+  useEffect(() => {
+    if (needle.length < 2) {
+      setFound([]);
+      setSearching(false);
+      return;
+    }
+    const timer = setTimeout(() => {
+      inFlight.current?.abort();
+      const controller = new AbortController();
+      inFlight.current = controller;
+      setSearching(true);
+      searchSymbols(needle, controller.signal)
+        .then((results) => {
+          if (!controller.signal.aborted) setFound(results);
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setFound([]);
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setSearching(false);
+        });
+    }, 450);
+    return () => clearTimeout(timer);
+  }, [needle]);
+
+  const add = async (result: SymbolSearchResult) => {
+    setAdding(result.symbol);
     setAddError(null);
     try {
-      await addSymbol(needle);
+      await addSymbol(result.symbol, result.name);
       setQuery("");
+      setFound([]);
       onRefresh();
     } catch (err) {
       setAddError(err instanceof Error ? err.message : "Could not add it");
     } finally {
-      setAdding(false);
+      setAdding(null);
     }
   };
 
@@ -106,22 +150,46 @@ export function PricesScreen({
           <TextInput
             value={query}
             onChangeText={(next) => { setQuery(next); setAddError(null); }}
-            placeholder="Search, or type a ticker to add"
+            placeholder="Search a company or ticker"
             placeholderTextColor={C.dim}
-            autoCapitalize="characters"
             autoCorrect={false}
             style={styles.input}
           />
-          {canAdd ? (
-            <Pressable onPress={submit} disabled={adding} style={styles.addButton}>
-              {adding ? (
-                <ActivityIndicator color={C.bg} size="small" />
-              ) : (
-                <Text style={styles.addText}>Add {needle}</Text>
-              )}
-            </Pressable>
-          ) : null}
           {addError ? <Text style={styles.addError}>{addError}</Text> : null}
+
+          {needle.length >= 2 ? (
+            <View style={styles.results}>
+              <Text style={styles.resultsHead}>
+                {searching ? "Searching…" : found.length ? "Add a stock" : "No matches"}
+              </Text>
+              {found.map((r) => (
+                <View key={r.yahoo} style={styles.resultRow}>
+                  <View style={styles.resultLeft}>
+                    <Text style={styles.resultName} numberOfLines={1}>{r.name}</Text>
+                    <Text style={styles.resultMeta}>
+                      {r.symbol}{r.exchange ? ` · ${r.exchange}` : ""}
+                    </Text>
+                  </View>
+                  {r.already_added ? (
+                    <Text style={styles.resultAdded}>on list</Text>
+                  ) : (
+                    <Pressable
+                      onPress={() => add(r)}
+                      disabled={adding !== null}
+                      style={styles.addButton}
+                    >
+                      {adding === r.symbol ? (
+                        <ActivityIndicator color={C.bg} size="small" />
+                      ) : (
+                        <Text style={styles.addText}>Add</Text>
+                      )}
+                    </Pressable>
+                  )}
+                </View>
+              ))}
+            </View>
+          ) : null}
+
           {waiting.map((w) => (
             <View key={w.symbol} style={styles.waitRow}>
               <Text style={styles.waitSymbol}>{w.symbol}</Text>
@@ -139,10 +207,6 @@ export function PricesScreen({
             </View>
           ))}
         </View>
-      }
-      contentContainerStyle={styles.list}
-      refreshControl={
-        <RefreshControl refreshing={false} onRefresh={onRefresh} tintColor={C.dim} />
       }
       ItemSeparatorComponent={() => <View style={styles.sep} />}
       renderItem={({ item }) => {
@@ -219,9 +283,23 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth, borderColor: C.line,
   },
   addButton: {
-    backgroundColor: C.text, borderRadius: 10, paddingVertical: 11, alignItems: "center",
+    backgroundColor: C.text, borderRadius: 8, paddingVertical: 6, paddingHorizontal: 14,
+    alignItems: "center", minWidth: 58,
   },
-  addText: { color: C.bg, fontSize: 13, fontWeight: "600" },
+  addText: { color: C.bg, fontSize: 12.5, fontWeight: "600" },
+  results: { gap: 2, marginTop: 2 },
+  resultsHead: {
+    color: C.dim, fontSize: 11, textTransform: "uppercase", letterSpacing: 0.5,
+    marginBottom: 4,
+  },
+  resultRow: {
+    flexDirection: "row", alignItems: "center", justifyContent: "space-between",
+    gap: 12, paddingVertical: 8,
+  },
+  resultLeft: { flex: 1, gap: 2 },
+  resultName: { color: C.text, fontSize: 13.5 },
+  resultMeta: { color: C.dim, fontSize: 11 },
+  resultAdded: { color: C.dim, fontSize: 11.5, fontStyle: "italic" },
   addError: { color: C.down, fontSize: 12, lineHeight: 17 },
   waitRow: {
     flexDirection: "row", alignItems: "center", gap: 10,

@@ -140,7 +140,10 @@ class NewSymbol(BaseModel):
     stays overridable, because the exchange suffix is exactly the thing that differs for
     anything outside NSE.
     """
-    symbol: str = Field(min_length=1, max_length=20, pattern=r"^[A-Za-z0-9&.\-]+$")
+    symbol: str = Field(
+        min_length=1, max_length=20, pattern=r"^[A-Za-z0-9&.\-]+$",
+        description="Exchange ticker, no spaces — e.g. TATAPOWER, not 'Tata Power'. "
+                    "Use /symbols/search to resolve a company name to its ticker.")
     name: str | None = Field(default=None, max_length=120)
     yahoo: str | None = Field(default=None, max_length=40)
     aliases: list[str] = Field(default_factory=list)
@@ -169,12 +172,39 @@ def _download_history(symbol: str, yahoo: str, name: str) -> None:
                 got = True
         if got:
             set_history_status(symbol, "ready")
+            _publish_history(symbol)
         else:
             # Far and away the likeliest cause: the ticker does not exist on Yahoo.
             set_history_status(symbol, "failed",
                                f"Yahoo returned no bars for {yahoo}. Check the ticker.")
     except Exception as exc:  # noqa: BLE001
         set_history_status(symbol, "failed", str(exc)[:400])
+
+
+def _publish_history(symbol: str) -> None:
+    """Write the freshly downloaded history into price_bars, as a batch.
+
+    Downloading only puts a Parquet file on disk; without this the row sat at "waiting for
+    the first bars" forever, because nothing carried it into the pipeline.
+
+    Deliberately a batch upsert rather than a Kafka replay. The streaming job carries a
+    watermark, and once it has seen bars from today it discards anything older as late
+    data — which is right for a live stream and fatal for a backfill, since a newly added
+    symbol's history is weeks old by definition. Publishing to the topic looked like it
+    worked and then silently produced nothing. Live bars still flow through Kafka and
+    Spark; only the initial catch-up is batched.
+    """
+    try:
+        from ingestion.backfill import backfill
+
+        for interval in ("1m", "5m"):
+            try:
+                written = backfill(symbol, interval)
+                print(f"{symbol}: {written} {interval} bars written", flush=True)
+            except FileNotFoundError:
+                continue
+    except Exception as exc:  # noqa: BLE001 - the symbol is still added and downloadable
+        print(f"{symbol}: could not backfill: {exc!r}", flush=True)
 
 
 @app.get("/symbols")
@@ -187,6 +217,63 @@ def symbols() -> dict:
          "enabled": s["enabled"]}
         for s in rows
     ]}
+
+
+# Yahoo suffixes we care about, best first. NSE is the project's exchange; BSE is the
+# same companies on the other Indian exchange and is worth offering, since a few list
+# only there.
+_EXCHANGE_RANK = {".NS": 0, ".BO": 1}
+
+
+def _rank(yahoo: str) -> int:
+    for suffix, rank in _EXCHANGE_RANK.items():
+        if yahoo.endswith(suffix):
+            return rank
+    return 9
+
+
+@app.get("/symbols/search")
+def search_symbols(q: str = Query(min_length=2, max_length=60),
+                   limit: int = Query(8, ge=1, le=20)) -> dict:
+    """Look a company up by name or ticker, so the user does not have to know the symbol.
+
+    Without this, adding a stock meant typing its exact NSE ticker: "TATA POWER" fails
+    because the symbol is TATAPOWER, and nothing on screen said so. Yahoo's own search
+    resolves the name, and the result carries the exact ticker to add.
+    """
+    try:
+        import yfinance as yf
+
+        quotes = yf.Search(q, max_results=limit * 3).quotes or []
+    except Exception as exc:  # noqa: BLE001 - a lookup failure must not 500 the app
+        raise HTTPException(503, f"symbol search is unavailable: {exc}") from exc
+
+    known = {s["symbol"] for s in load_symbols(enabled_only=False, include_failed=True)}
+
+    # Keyed by OUR symbol, not Yahoo's. TATAPOWER.NS and TATAPOWER.BO are the same company
+    # on two exchanges and would both be stored as TATAPOWER, so offering both as separate
+    # choices invites the user to pick one and then be told it already exists.
+    best: dict[str, dict] = {}
+    for quote in quotes:
+        yahoo = (quote.get("symbol") or "").strip()
+        # Equities only: the same query also returns indices, futures and currencies,
+        # none of which this pipeline can ingest.
+        if not yahoo or quote.get("quoteType") != "EQUITY":
+            continue
+        base = yahoo.rsplit(".", 1)[0] if "." in yahoo else yahoo
+        candidate = {
+            "symbol": base,
+            "yahoo": yahoo,
+            "name": quote.get("shortname") or quote.get("longname") or base,
+            "exchange": quote.get("exchange"),
+            "already_added": base in known,
+        }
+        current = best.get(base)
+        if current is None or _rank(yahoo) < _rank(current["yahoo"]):
+            best[base] = candidate
+
+    results = sorted(best.values(), key=lambda r: (_rank(r["yahoo"]), r["symbol"]))
+    return {"query": q, "count": len(results[:limit]), "results": results[:limit]}
 
 
 @app.post("/symbols", status_code=201)

@@ -202,6 +202,41 @@ export async function fetchSymbols(signal?: AbortSignal): Promise<SymbolRow[]> {
   return json.symbols;
 }
 
+export type SymbolSearchResult = {
+  symbol: string;
+  yahoo: string;
+  name: string;
+  exchange: string | null;
+  already_added: boolean;
+};
+
+export async function searchSymbols(q: string,
+                                    signal?: AbortSignal): Promise<SymbolSearchResult[]> {
+  const json = await getJson<{ results: SymbolSearchResult[] }>(
+    `/symbols/search${query({ q })}`, signal);
+  return json.results;
+}
+
+/**
+ * FastAPI reports errors two different ways and both have to be readable.
+ *
+ * An HTTPException puts a string in `detail`; a 422 validation failure puts an array of
+ * {loc, msg, ...} objects there instead. Interpolating that array straight into a message
+ * rendered "[object Object]" on screen, which tells the user nothing at all.
+ */
+async function errorMessage(res: Response): Promise<string> {
+  const body = await res.json().catch(() => null);
+  const detail = body?.detail;
+  if (typeof detail === "string") return detail;
+  if (Array.isArray(detail)) {
+    const parts = detail
+      .map((d: { msg?: string }) => d?.msg)
+      .filter((m): m is string => typeof m === "string");
+    if (parts.length) return parts.join("; ");
+  }
+  return `API returned ${res.status}`;
+}
+
 /** Adds the stock and returns once the row exists; the history download continues after. */
 export async function addSymbol(symbol: string, name?: string): Promise<SymbolRow> {
   const res = await fetch(`${API_BASE}/symbols`, {
@@ -210,8 +245,7 @@ export async function addSymbol(symbol: string, name?: string): Promise<SymbolRo
     body: JSON.stringify({ symbol, name: name || undefined }),
   });
   if (!res.ok) {
-    const detail = await res.json().catch(() => null);
-    throw new Error(detail?.detail ?? `API returned ${res.status}`);
+    throw new Error(await errorMessage(res));
   }
   return (await res.json()) as SymbolRow;
 }

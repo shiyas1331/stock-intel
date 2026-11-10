@@ -280,6 +280,25 @@ The developer is an experienced Android / React Native engineer; data engineerin
 - There is **no delete endpoint**. Removing a symbol means deciding what happens to its
   bars, alerts, forecasts and headlines, and that is a bigger question than adding one.
   `NOTAREALCO`, used to test the failure path, was removed with SQL.
+- Stocks are found with `/symbols/search`, which asks Yahoo. Requiring the exact NSE ticker
+  was a dead end for anyone who did not already know it: "TATA POWER" was rejected for the
+  space while the real symbol, TATAPOWER, appeared nowhere on screen.
+- Search results are deduplicated by **our** symbol, not Yahoo's. TATAPOWER.NS and
+  TATAPOWER.BO are the same company on two exchanges and both store as TATAPOWER, so
+  offering both invites the user to pick one and be told it already exists.
+- The app reads FastAPI errors from both shapes it uses. An HTTPException puts a string in
+  `detail`; a 422 puts an array of objects there, and interpolating that array rendered
+  "[object Object]" on screen.
+- **Backfill is a batch write, not a Kafka replay** (`ingestion/backfill.py`). The streaming
+  job carries a watermark, so once it has seen today's bars it discards anything older as
+  late data — right for a live stream, fatal for a backfill, since a newly added symbol's
+  history is weeks old by definition. Publishing it to the topic looked like it worked (the
+  messages were accepted) and then silently produced nothing. Live bars still flow through
+  Kafka and Spark; only the initial catch-up is batched.
+- `common/indicators.py` holds the pandas indicator code, imported by both the Spark job
+  and the batch backfill. The Spark module pins JAVA_HOME and loads a JVM at import, which
+  is too steep for an API worker that only wants a moving average — and the two paths must
+  agree exactly, or a symbol backfilled today and streamed tomorrow would not join up.
 - Keep every component in its simplest working form first; cut nice-to-haves before evaluation.
 
 ## Measured: what the off-topic headlines were doing to sentiment
@@ -331,29 +350,30 @@ Consequences for Day 8: the outlook label must not present the forecast as more 
 is, and the app should show it with its measured accuracy beside it rather than as a bare
 UP/DOWN. Adding sentiment as a feature is the obvious next experiment if time allows.
 
-## Hazard: one Kafka topic carries both bar intervals
-`ticks` holds 1-minute and 5-minute messages, distinguished only by their spacing. The
-message contract has no interval field, so a Spark job reading the topic cannot tell them
-apart and will aggregate whatever it finds into its own window width.
+## Resolved: one Kafka topic carrying both bar intervals
+`ticks` holds 1-minute and 5-minute messages. The contract had no interval field, so a
+Spark job could not tell them apart and would aggregate whichever it read into its own
+window width.
 
 On 10 Nov the 1-minute job resumed from an old checkpoint while 65,807 5-minute messages
 were still in the topic, and consumed them. Nothing was corrupted — but only because every
-5-minute message had an event time at or before that job's stored watermark (16 Oct 09:45),
-so append mode discarded them all as late data. Verified afterwards: no 1-minute row exists
-before 8 Oct, and no new 1-minute row has 5-minute spacing.
+5-minute message had an event time at or before that job's watermark (16 Oct 09:45), so
+append mode discarded them as late data. Verified: no 1-minute row before 8 Oct, and no
+new 1-minute row with 5-minute spacing. That was luck from data ordering, not a safeguard.
 
-That is luck from data ordering, not a safeguard. Had the 5-minute replay carried data
-newer than the 1-minute watermark, it would have been aggregated into 1-minute windows and
-the corruption would have been silent. Before the live run, either give each interval its
-own topic or add an `interval` field to the message contract and filter on it.
+Fixed the same day: every message now carries `interval_minutes`, and each Spark job
+filters on it. Messages produced before the field existed have NULL and are skipped, which
+is correct — they are historical replays already processed.
 
 ## Known gaps
 - The evaluation figures recorded above (873 alerts, 1,654 candidates, the sentiment and
-  forecast tables) are for the **original fifteen symbols** as of 9 Nov 2026. WIPRO was
-  added on 10 Nov to exercise the dynamic watchlist and contributes 64 further alerts, so
-  live counts read 937. Re-measure before quoting, or state the dataset.
-- The producer reads the watchlist once at startup, so a newly added symbol is picked up on
-  its next restart rather than immediately.
+  forecast tables) are for the **original fifteen symbols** as of 9 Nov 2026. WIPRO,
+  TATAPOWER and TATASTEEL were added on 10 Nov to exercise the dynamic watchlist; live
+  counts now read 18 symbols, 1,134 alerts and 42,774 forecasts. Re-measure before quoting,
+  or state the dataset the figure describes.
+- The producer reads the watchlist once at startup, so a newly added symbol only joins the
+  *live* stream on its next restart. Its history is backfilled immediately, so this is
+  invisible until a live market-hours run.
 - Remote push is not built. Local notifications cover the in-app case (see above); what is
   missing is delivery while the app is closed, which needs a Firebase project,
   `google-services.json`, a device-token table and the API sending to Expo's push service.

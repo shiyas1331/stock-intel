@@ -23,8 +23,16 @@ def normalise_bars(df: pd.DataFrame, symbol: str) -> pd.DataFrame:
     return df.reset_index()[["ts", "symbol", *FIELDS]]
 
 
-def bar_to_message(row, source: str) -> dict:
+def bar_to_message(row, source: str, interval_minutes: int = 1) -> dict:
+    """One bar as a Kafka message.
+
+    `interval_minutes` says how wide the bar is. Without it the topic carried 1-minute and
+    5-minute bars that looked identical, and a Spark job could not tell which was which —
+    it would aggregate whichever it happened to read into its own window width. Consumers
+    now filter on this field.
+    """
     return {
+        "interval_minutes": interval_minutes,
         "symbol": row.symbol,
         "ts": pd.Timestamp(row.ts).isoformat(),
         "open": float(row.open),
