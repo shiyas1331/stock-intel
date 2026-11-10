@@ -36,19 +36,24 @@ Measured results — and the places where a result is weaker than it looks — a
 
 ## What it looks like
 
-| Watchlist | Stock detail | Plain-English summary | Outlook |
-|---|---|---|---|
-| ![Watchlist](docs/screenshots/prices.png) | ![Stock detail](docs/screenshots/detail.png) | ![Summary](docs/screenshots/summary.png) | ![Outlook](docs/screenshots/outlook.png) |
-| Sparkline, change %, and an alert-count badge per symbol. Search adds a stock to the watchlist. | Price, outlook, and a ranged SMA chart with anomaly markers on the bars that raised alerts. | The detail page assembled into prose server-side — including how much the forecast is worth. | Forecast and sentiment combined into one label, under the model's measured accuracy. |
+Screenshots are full-resolution; click one to read it.
 
-| Compare | Alerts | Headlines | Dark |
-|---|---|---|---|
-| ![Compare](docs/screenshots/compare.png) | ![Alerts](docs/screenshots/alerts.png) | ![Headlines](docs/screenshots/news.png) | ![Dark theme](docs/screenshots/dark.png) |
-| 2–4 stocks rebased to 100, so a ₹262 stock and a ₹11,000 one sit on one axis. | Every anomaly with its severity and the reason it was flagged, in words. | Headlines with their FinBERT label, opening in an in-app reader. | Light, dark, or following the system. |
+| | |
+|---|---|
+| ![Watchlist](docs/screenshots/prices.png) | ![Stock detail](docs/screenshots/detail.png) |
+| **Watchlist** — sparkline, change % and an alert-count badge per symbol. The search field adds a stock, and its history downloads in the background. | **Stock detail** — price, outlook, and a ranged SMA chart with markers on the bars that raised alerts. |
+| ![Plain-English summary](docs/screenshots/summary.png) | ![Outlook](docs/screenshots/outlook.png) |
+| **Plain-English summary** — the whole detail page written out server-side, including what the forecast is actually worth. | **Outlook** — forecast and sentiment as one label per symbol, under the model's measured accuracy. |
+| ![Compare](docs/screenshots/compare.png) | ![Alerts](docs/screenshots/alerts.png) |
+| **Compare** — 2–4 stocks rebased to 100, so a ₹262 stock and a ₹11,000 one sit on the same axis. | **Alerts** — every anomaly with its severity and, in words, the reason it was flagged. |
+| ![Headlines](docs/screenshots/news.png) | ![Dark theme](docs/screenshots/dark.png) |
+| **Headlines** — each with its FinBERT label, opening in an in-app reader rather than a browser. | **Dark theme** — light, dark, or following the system. |
 
-Note the summary and outlook screens: both state the forecast's measured accuracy next to
-the forecast itself, and the outlook header says in words that the model is not
-significantly better than always predicting DOWN. That is deliberate — see Days 7–8.
+The summary and outlook screens are the ones worth reading closely. Both print the
+forecast's measured accuracy beside the forecast itself — the summary goes as far as
+"barely better than a coin flip" — and the outlook header states that the model is not
+significantly better than always predicting DOWN. That is deliberate, and Days 7–8
+explain why.
 
 ## Setup (once)
 
