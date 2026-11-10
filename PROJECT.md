@@ -366,6 +366,12 @@ filters on it. Messages produced before the field existed have NULL and are skip
 is correct — they are historical replays already processed.
 
 ## Known gaps
+- **The dataset the evaluation describes is commit `bbec825`.** Market history was refreshed on
+  10 Nov 2026, and yfinance only serves 1-minute bars for 7 days and 5-minute for 60, so
+  the refresh replaced the files rather than extending them: the 8-16 Oct 1-minute window
+  and the 23 Jul - 10 Sep 5-minute window are no longer on disk. They are still in
+  Postgres, and `git checkout bbec825 -- data/history` restores the exact files the recorded
+  results were computed from. Re-run the training from there to reproduce them.
 - The evaluation figures recorded above (873 alerts, 1,654 candidates, the sentiment and
   forecast tables) are for the **original fifteen symbols** as of 9 Nov 2026. WIPRO,
   TATAPOWER and TATASTEEL were added on 10 Nov to exercise the dynamic watchlist; live
