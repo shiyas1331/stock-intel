@@ -1,6 +1,7 @@
 import { ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
+  Alert,
   FlatList,
   Pressable,
   RefreshControl,
@@ -16,6 +17,7 @@ import {
   SymbolRow,
   SymbolSearchResult,
   addSymbol,
+  removeSymbol,
   searchSymbols,
 } from "../api";
 import { Sparkline } from "../Sparkline";
@@ -142,6 +144,30 @@ export function PricesScreen({
     return () => clearTimeout(timer);
   }, [needle]);
 
+  const confirmRemove = (symbol: string) => {
+    Alert.alert(
+      `Remove ${symbol}?`,
+      "It comes off the watchlist and out of the lists. Its price history, alerts and " +
+      "headlines are kept, so adding it back restores everything.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Remove",
+          style: "destructive",
+          onPress: async () => {
+            try {
+              await removeSymbol(symbol);
+              onRefresh();
+            } catch (err) {
+              Alert.alert("Could not remove it",
+                          err instanceof Error ? err.message : String(err));
+            }
+          },
+        },
+      ],
+    );
+  };
+
   const add = async (result: SymbolSearchResult) => {
     setAdding(result.symbol);
     setAddError(null);
@@ -235,6 +261,11 @@ export function PricesScreen({
         return (
           <Pressable
             onPress={() => onSelect(item.symbol)}
+            // Long-press rather than a delete button on every row: removing a stock is
+            // rare next to opening one, and a row this dense has no room for a control
+            // that would be pressed by accident more often than on purpose.
+            onLongPress={() => confirmRemove(item.symbol)}
+            delayLongPress={450}
             style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
           >
             <View style={styles.left}>

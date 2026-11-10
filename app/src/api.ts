@@ -298,3 +298,12 @@ export async function fetchSentiment(signal?: AbortSignal): Promise<SentimentSum
   return json.symbols;
 }
 
+
+export async function removeSymbol(symbol: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/symbols/${encodeURIComponent(symbol)}`, {
+    method: "DELETE",
+  });
+  if (!res.ok) {
+    throw new Error(await errorMessage(res));
+  }
+}

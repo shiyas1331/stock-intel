@@ -24,7 +24,8 @@ from psycopg2.pool import ThreadedConnectionPool
 from api.summarize import build_summary
 from common.config import PG_DSN
 from common.config import HISTORY_DIR
-from common.symbols import add_symbol, load_symbols, seed_from_yaml, set_history_status
+from common.symbols import (add_symbol, load_symbols, seed_from_yaml, set_enabled,
+                            set_history_status)
 
 # Written beside the model when it is trained. Read as JSON so the API stays free of torch
 # just to quote a number; if it is missing the outlook still works, it simply cannot say
@@ -93,12 +94,19 @@ def _rows(cur) -> list[dict]:
     return [dict(zip(cols, r)) for r in cur.fetchall()]
 
 
+# Removing a stock from the watchlist disables its row rather than deleting anything, so
+# every query that enumerates symbols has to honour the flag — otherwise a removed stock
+# keeps its place in the lists, because its bars and alerts are all still there. Queries
+# that take one symbol from the caller are exempt: asking for a specific stock is not the
+# same as browsing the watchlist, and a chart someone deep-linked into should still draw.
+ON_WATCHLIST = "symbol IN (SELECT symbol FROM symbols WHERE enabled)"
+
 LATEST = """
 WITH ranked AS (
     SELECT symbol, ts, open, high, low, close, volume, sma_5, sma_20, vol_zscore,
            row_number() OVER (PARTITION BY symbol ORDER BY ts DESC) AS rn
     FROM price_bars
-    WHERE window_minutes = %s
+    WHERE window_minutes = %s AND {on_watchlist}
 )
 SELECT l.symbol, l.ts, l.open, l.high, l.low, l.close, l.volume,
        l.sma_5, l.sma_20, l.vol_zscore, p.close AS prev_close
@@ -106,7 +114,7 @@ FROM ranked l
 LEFT JOIN ranked p ON p.symbol = l.symbol AND p.rn = 2
 WHERE l.rn = 1
 ORDER BY l.symbol
-"""
+""".format(on_watchlist=ON_WATCHLIST)
 
 # Last N closes per symbol, oldest first — just enough to draw a sparkline beside each
 # row. Returned with the list rather than as a second endpoint, so the list screen still
@@ -115,10 +123,10 @@ SPARKS = """
 SELECT symbol, ts, close FROM (
     SELECT symbol, ts, close,
            row_number() OVER (PARTITION BY symbol ORDER BY ts DESC) AS rn
-    FROM price_bars WHERE window_minutes = %(window)s
+    FROM price_bars WHERE window_minutes = %(window)s AND {on_watchlist}
 ) t WHERE rn <= %(points)s
 ORDER BY symbol, ts
-"""
+""".format(on_watchlist=ON_WATCHLIST)
 
 SERIES = """
 SELECT ts, open, high, low, close, volume, sma_5, sma_20, vol_zscore
@@ -221,8 +229,13 @@ def _publish_history(symbol: str) -> None:
 
 @app.get("/symbols")
 def symbols() -> dict:
-    """The watchlist, including symbols whose history is still downloading."""
-    rows = load_symbols(enabled_only=False, include_failed=True)
+    """The watchlist, including symbols whose history is still downloading.
+
+    Removed symbols are left out. Their rows and their data are still in the database —
+    removal only clears the flag — but this endpoint answers "what is on the watchlist",
+    and a stock the user took off it is not.
+    """
+    rows = load_symbols(enabled_only=True, include_failed=True)
     return {"count": len(rows), "symbols": [
         {"symbol": s["symbol"], "name": s["name"], "yahoo": s["yahoo"],
          "status": s["history_status"], "error": s["history_error"],
@@ -297,10 +310,22 @@ def create_symbol(body: NewSymbol, background: BackgroundTasks) -> dict:
     client polls /symbols to see it turn `ready` or `failed`.
     """
     sym = body.symbol.upper()
-    existing = {s["symbol"] for s in load_symbols(enabled_only=False,
-                                                 include_failed=True)}
-    if sym in existing:
+    known = {s["symbol"]: s for s in load_symbols(enabled_only=False,
+                                                  include_failed=True)}
+    held = known.get(sym)
+    if held is not None and held["enabled"]:
         raise HTTPException(409, f"{sym} is already on the watchlist")
+    if held is not None:
+        # Previously removed. The row and everything it has produced are still here, so
+        # this is a re-enable, not an insert — and no history needs downloading again
+        # unless the earlier attempt never finished.
+        row = set_enabled(sym, True)
+        if row is None:
+            raise HTTPException(404, f"{sym} is not on the watchlist")
+        if row["history_status"] != "ready":
+            background.add_task(_download_history, sym, row["yahoo"], row["name"])
+        return {"symbol": sym, "name": row["name"], "yahoo": row["yahoo"],
+                "status": row["history_status"], "note": "Restored to the watchlist."}
 
     yahoo = body.yahoo or f"{sym}.NS"
     name = body.name or sym
@@ -315,6 +340,23 @@ def create_symbol(body: NewSymbol, background: BackgroundTasks) -> dict:
     background.add_task(_download_history, sym, yahoo, name)
     return {"symbol": sym, "name": name, "yahoo": yahoo, "status": "pending",
             "note": "History is downloading. Poll /symbols for status."}
+
+
+@app.delete("/symbols/{symbol}")
+def remove_symbol(symbol: str) -> dict:
+    """Take a stock off the watchlist.
+
+    It stops being replayed, stops collecting headlines and leaves the app's lists, but
+    its bars, alerts and headlines stay in the database — see `set_enabled` for why
+    throwing them away would quietly damage the evaluation. Adding the symbol again
+    restores it with its history intact.
+    """
+    sym = symbol.upper()
+    row = set_enabled(sym, False)
+    if row is None:
+        raise HTTPException(404, f"{sym} is not on the watchlist")
+    return {"symbol": sym, "enabled": row["enabled"],
+            "note": "Removed from the watchlist. Its history is kept."}
 
 
 @app.get("/prices/latest")
@@ -345,18 +387,20 @@ def latest(
 ALERTS = """
 SELECT id, symbol, ts, score, severity, reason, features, created_at
 FROM alerts
-WHERE (%(symbol)s IS NULL OR symbol = %(symbol)s)
+WHERE {on_watchlist}
+  AND (%(symbol)s IS NULL OR symbol = %(symbol)s)
   AND (%(severity)s IS NULL OR severity = %(severity)s)
   AND (%(cursor_ts)s IS NULL OR (ts, id) < (%(cursor_ts)s, %(cursor_id)s))
 ORDER BY ts DESC, id DESC
 LIMIT %(limit)s
-"""
+""".format(on_watchlist=ON_WATCHLIST)
 
 ALERTS_TOTAL = """
 SELECT count(*) AS total FROM alerts
-WHERE (%(symbol)s IS NULL OR symbol = %(symbol)s)
+WHERE {on_watchlist}
+  AND (%(symbol)s IS NULL OR symbol = %(symbol)s)
   AND (%(severity)s IS NULL OR severity = %(severity)s)
-"""
+""".format(on_watchlist=ON_WATCHLIST)
 
 # coalesce in the cursor comparison because published_at is nullable, and a NULL on
 # either side of a tuple comparison makes the whole predicate NULL — which would silently
@@ -365,7 +409,8 @@ NEWS = """
 SELECT id, symbol, title, source, url, published_at, sentiment_label, sentiment_score,
        relevant
 FROM news
-WHERE (%(symbol)s IS NULL OR symbol = %(symbol)s)
+WHERE {on_watchlist}
+  AND (%(symbol)s IS NULL OR symbol = %(symbol)s)
   AND (NOT %(scored_only)s OR sentiment_label IS NOT NULL)
   AND (NOT %(relevant_only)s OR relevant)
   AND (%(label)s IS NULL OR sentiment_label = %(label)s)
@@ -374,15 +419,16 @@ WHERE (%(symbol)s IS NULL OR symbol = %(symbol)s)
           < (coalesce(%(cursor_ts)s::timestamptz, 'epoch'::timestamptz), %(cursor_id)s))
 ORDER BY coalesce(published_at, 'epoch'::timestamptz) DESC, id DESC
 LIMIT %(limit)s
-"""
+""".format(on_watchlist=ON_WATCHLIST)
 
 NEWS_TOTAL = """
 SELECT count(*) AS total FROM news
-WHERE (%(symbol)s IS NULL OR symbol = %(symbol)s)
+WHERE {on_watchlist}
+  AND (%(symbol)s IS NULL OR symbol = %(symbol)s)
   AND (NOT %(scored_only)s OR sentiment_label IS NOT NULL)
   AND (NOT %(relevant_only)s OR relevant)
   AND (%(label)s IS NULL OR sentiment_label = %(label)s)
-"""
+""".format(on_watchlist=ON_WATCHLIST)
 
 # One row per symbol for the list screen: how it feels and whether it is misbehaving.
 #
@@ -398,9 +444,10 @@ SELECT n.symbol,
        count(*) FILTER (WHERE n.sentiment_label = 'neutral')  AS neutral
 FROM news n
 WHERE n.sentiment_label IS NOT NULL AND n.relevant
+  AND n.{on_watchlist}
 GROUP BY n.symbol
 ORDER BY n.symbol
-"""
+""".format(on_watchlist=ON_WATCHLIST)
 
 
 @app.get("/alerts")
@@ -466,9 +513,10 @@ SELECT symbol,
        count(*) FILTER (WHERE severity = 'LOW')     AS low,
        max(ts)                                      AS latest_ts
 FROM alerts
+WHERE {on_watchlist}
 GROUP BY symbol
 ORDER BY symbol
-"""
+""".format(on_watchlist=ON_WATCHLIST)
 
 
 @app.get("/alerts/summary")
@@ -496,17 +544,19 @@ SELECT symbol, ts, horizon_min, direction, prob_up, model_version FROM (
     SELECT symbol, ts, horizon_min, direction, prob_up, model_version,
            row_number() OVER (PARTITION BY symbol ORDER BY ts DESC) AS rn
     FROM forecasts
+    WHERE {on_watchlist}
 ) t WHERE rn = 1
 ORDER BY symbol
-"""
+""".format(on_watchlist=ON_WATCHLIST)
 
 FORECASTS = """
 SELECT symbol, ts, horizon_min, direction, prob_up, model_version
 FROM forecasts
-WHERE (%(symbol)s IS NULL OR symbol = %(symbol)s)
+WHERE {on_watchlist}
+  AND (%(symbol)s IS NULL OR symbol = %(symbol)s)
 ORDER BY ts DESC
 LIMIT %(limit)s
-"""
+""".format(on_watchlist=ON_WATCHLIST)
 
 # How the two signals combine into one label.
 #

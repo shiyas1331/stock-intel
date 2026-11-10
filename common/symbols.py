@@ -96,3 +96,33 @@ def set_history_status(symbol: str, status: str, error: str | None = None,
             (status, error, symbol),
         )
         conn.commit()
+
+
+def set_enabled(symbol: str, enabled: bool, dsn: str = PG_DSN) -> dict | None:
+    """Turn a symbol on or off. Returns the updated row, or None if it is not known.
+
+    Removing a symbol from the watchlist disables it rather than deleting the row, and
+    nothing it has already produced is touched. Three reasons, in order of how much they
+    would hurt:
+
+    - `price_bars` is the training set. Deleting a symbol's bars would silently shrink the
+      data the LSTM was fitted on and the evaluation quotes, and nothing would flag it.
+    - Its alerts and headlines are evidence for the report. An alert that cannot be traced
+      back to a symbol on the watchlist is worse than useless.
+    - Re-adding would mean downloading sixty days of history again for data already held.
+
+    Every read path already honours the flag — `load_symbols` filters on it by default —
+    so a disabled symbol stops being replayed, stops collecting headlines and leaves the
+    app's lists, which is what "removed" has to mean from the outside.
+    """
+    with psycopg2.connect(dsn) as conn, conn.cursor() as cur:
+        cur.execute(
+            """UPDATE symbols SET enabled = %s
+               WHERE symbol = %s
+               RETURNING symbol, yahoo, name, aliases, exclude, enabled, history_status,
+                         history_error, history_at, added_at""",
+            (enabled, symbol),
+        )
+        rows = _row(cur)
+        conn.commit()
+    return rows[0] if rows else None
