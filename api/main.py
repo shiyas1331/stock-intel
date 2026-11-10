@@ -24,8 +24,8 @@ from psycopg2.pool import ThreadedConnectionPool
 from api.summarize import build_summary
 from common.config import PG_DSN
 from common.config import HISTORY_DIR
-from common.symbols import (add_symbol, load_symbols, seed_from_yaml, set_enabled,
-                            set_history_status)
+from common.symbols import (add_symbol, load_symbols, retarget_symbol, seed_from_yaml,
+                            set_enabled, set_history_status)
 
 # Written beside the model when it is trained. Read as JSON so the API stays free of torch
 # just to quote a number; if it is missing the outlook still works, it simply cannot say
@@ -273,7 +273,11 @@ def search_symbols(q: str = Query(min_length=2, max_length=60),
     except Exception as exc:  # noqa: BLE001 - a lookup failure must not 500 the app
         raise HTTPException(503, f"symbol search is unavailable: {exc}") from exc
 
-    known = {s["symbol"] for s in load_symbols(enabled_only=False, include_failed=True)}
+    # Enabled only. A symbol the user removed is not on the watchlist, and marking it
+    # "already added" leaves the app showing it with no Add button — the one state from
+    # which a removed stock can never come back. Adding it again re-enables the row it
+    # still has, so offering Add here is both correct and cheap.
+    known = {s["symbol"] for s in load_symbols(enabled_only=True, include_failed=True)}
 
     # Keyed by OUR symbol, not Yahoo's. TATAPOWER.NS and TATAPOWER.BO are the same company
     # on two exchanges and would both be stored as TATAPOWER, so offering both as separate
@@ -322,11 +326,21 @@ def create_symbol(body: NewSymbol, background: BackgroundTasks) -> dict:
         row = set_enabled(sym, True)
         if row is None:
             raise HTTPException(404, f"{sym} is not on the watchlist")
+        # A ticker that disagrees with the stored one means the row was created before
+        # the caller knew better — most often a non-NSE listing saved as ".NS". Take the
+        # new one and fetch again, so adding from search repairs a broken row instead of
+        # silently restoring it still broken.
+        if body.yahoo and body.yahoo != row["yahoo"]:
+            row = retarget_symbol(sym, body.yahoo, body.name) or row
         if row["history_status"] != "ready":
             background.add_task(_download_history, sym, row["yahoo"], row["name"])
         return {"symbol": sym, "name": row["name"], "yahoo": row["yahoo"],
                 "status": row["history_status"], "note": "Restored to the watchlist."}
 
+    # Default to NSE only when the caller gave nothing. The search returns listings from
+    # other exchanges too, and forcing .NS onto one of those invents a ticker that does
+    # not exist — AIRTAC is 1590.TW in Taipei, and "1590.NS" downloads nothing and sits
+    # in the watchlist as a permanent error row.
     yahoo = body.yahoo or f"{sym}.NS"
     name = body.name or sym
     # Default the alias to the name: without one, nothing would ever match a headline, and

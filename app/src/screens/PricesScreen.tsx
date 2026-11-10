@@ -163,7 +163,7 @@ export function PricesScreen({
     setAdding(result.symbol);
     setAddError(null);
     try {
-      await addSymbol(result.symbol, result.name);
+      await addSymbol(result.symbol, result.name, result.yahoo);
       onQueryChange("");
       setFound([]);
       onRefresh();

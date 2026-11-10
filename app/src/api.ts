@@ -265,11 +265,18 @@ async function errorMessage(res: Response): Promise<string> {
 }
 
 /** Adds the stock and returns once the row exists; the history download continues after. */
-export async function addSymbol(symbol: string, name?: string): Promise<SymbolRow> {
+export async function addSymbol(
+  symbol: string, name?: string, yahoo?: string,
+): Promise<SymbolRow> {
   const res = await fetch(`${API_BASE}/symbols`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ symbol, name: name || undefined }),
+    // The Yahoo ticker comes from the search result rather than being rebuilt from the
+    // symbol: the two differ for every listing outside the NSE, and guessing it wrong
+    // adds a stock whose history can never download.
+    body: JSON.stringify({
+      symbol, name: name || undefined, yahoo: yahoo || undefined,
+    }),
   });
   if (!res.ok) {
     throw new Error(await errorMessage(res));

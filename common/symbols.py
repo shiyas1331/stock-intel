@@ -126,3 +126,30 @@ def set_enabled(symbol: str, enabled: bool, dsn: str = PG_DSN) -> dict | None:
         rows = _row(cur)
         conn.commit()
     return rows[0] if rows else None
+
+
+def retarget_symbol(symbol: str, yahoo: str, name: str | None = None,
+                    dsn: str = PG_DSN) -> dict | None:
+    """Point a symbol at a different Yahoo ticker and mark its history for re-download.
+
+    The repair path for a row whose ticker was wrong. Adding a stock from search used to
+    assume every listing was on the NSE, so a result from another exchange was stored
+    with a ".NS" ticker that downloads nothing — and because the row existed, adding it
+    again changed nothing and the error row stayed for good. Re-adding now carries the
+    ticker from the search result, and this applies it.
+    """
+    with psycopg2.connect(dsn) as conn, conn.cursor() as cur:
+        cur.execute(
+            """UPDATE symbols
+               SET yahoo = %s,
+                   name = coalesce(%s, name),
+                   history_status = 'pending',
+                   history_error = NULL
+               WHERE symbol = %s
+               RETURNING symbol, yahoo, name, aliases, exclude, enabled, history_status,
+                         history_error, history_at, added_at""",
+            (yahoo, name, symbol),
+        )
+        rows = _row(cur)
+        conn.commit()
+    return rows[0] if rows else None
