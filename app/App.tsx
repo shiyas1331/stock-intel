@@ -14,7 +14,7 @@ const LABEL_CHOICES: { value: SentimentLabel | null; label: string; tint?: keyof
   { value: "neutral", label: "Neutral", tint: "low" },
 ];
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   BackHandler,
   useColorScheme,
@@ -185,6 +185,15 @@ function Shell() {
     () => LABEL_CHOICES.map((c) => ({ ...c, tint: c.tint ? C[c.tint] : undefined })), [C]);
 
   const [tab, setTab] = useState<Tab>("prices");
+  // The tab still fading out, if any. Without it a switch would unmount the outgoing
+  // screen on the spot and there would be nothing left to animate away.
+  const [leavingTab, setLeavingTab] = useState<Tab | null>(null);
+  const drawnTab = useRef<Tab>(tab);
+  useEffect(() => {
+    if (drawnTab.current === tab) return;
+    setLeavingTab(drawnTab.current);
+    drawnTab.current = tab;
+  }, [tab]);
   // Both start closed: the content is what someone came for, and the controls are one tap
   // away with the current choice still on screen.
   const [tabsOpen, setTabsOpen] = useState(false);
@@ -317,6 +326,106 @@ function Shell() {
     news: news.total,
   };
 
+  /**
+   * One tab's screen. A function rather than inline JSX because during a switch two
+   * of them are on screen at once — the one leaving and the one arriving — and the
+   * same markup has to serve both.
+   */
+  const renderTab = (which: Tab) => (
+    <>
+              {which === "prices" ? (
+                <>
+                  <PricesScreen
+                    // Rendered by the screen, below the list's own header. The search field
+                    // that used to sit above it has moved to the top of the shell.
+                    filterBar={
+                      <CollapsibleBar
+                        label="Sort"
+                        value={PRICE_SORTS.find((c) => c.value === sort)?.label ?? ""}
+                        open={filtersOpen}
+                        onToggle={() => setFiltersOpen((v) => !v)}
+                      >
+                        <FilterBar
+                          choices={PRICE_SORTS} value={sort} onChange={setSort}
+                          open={filtersOpen}
+                        />
+                      </CollapsibleBar>
+                    }
+                    query={priceQuery}
+                    onQueryChange={setPriceQuery}
+                    bars={prices.bars}
+                    sentiment={sentiment.data}
+                    alerts={alertSummary.data}
+                    sort={sort}
+                    symbols={symbols.data}
+                    onSelect={setSymbol}
+                    onRefresh={refreshPrices}
+                  />
+                </>
+              ) : which === "outlook" ? (
+                <OutlookScreen
+                  outlook={outlook.data.outlook}
+                  model={outlook.data.model}
+                  disclaimer={outlook.data.disclaimer}
+                  onSelect={setSymbol}
+                  onRefresh={outlook.refresh}
+                />
+              ) : which === "compare" ? (
+                <CompareScreen bars={prices.bars} onSelect={setSymbol} />
+              ) : which === "alerts" ? (
+                <AlertsScreen
+                  alerts={alerts.items}
+                  total={alerts.total}
+                  loadingMore={alerts.loadingMore}
+                  loading={alerts.loading}
+                  onEndReached={alerts.loadMore}
+                  onSelect={setSymbol}
+                  onRefresh={alerts.refresh}
+                  header={
+                    <>
+                      <CollapsibleBar
+                        label="Severity"
+                        value={severityChoices.find((c) => c.value === severity)?.label ?? "All"}
+                        open={filtersOpen}
+                        onToggle={() => setFiltersOpen((v) => !v)}
+                      >
+                        <FilterBar
+                          choices={severityChoices} value={severity} onChange={setSeverity}
+                          open={filtersOpen}
+                        />
+                      </CollapsibleBar>
+                    </>
+                  }
+                />
+              ) : (
+                <NewsScreen
+                  news={news.items}
+                  total={news.total}
+                  loadingMore={news.loadingMore}
+                  loading={news.loading}
+                  onEndReached={news.loadMore}
+                  onRefresh={news.refresh}
+                  onOpen={setArticle}
+                  header={
+                    <>
+                      <CollapsibleBar
+                        label="Sentiment"
+                        value={labelChoices.find((c) => c.value === label)?.label ?? "All"}
+                        open={filtersOpen}
+                        onToggle={() => setFiltersOpen((v) => !v)}
+                      >
+                        <FilterBar
+                          choices={labelChoices} value={label} onChange={setLabel}
+                          open={filtersOpen}
+                        />
+                      </CollapsibleBar>
+                    </>
+                  }
+                />
+              )}
+    </>
+  );
+
   return (
     <SafeAreaView style={styles.safe} edges={["top", "bottom"]}>
       <StatusBar style={isDark ? "light" : "dark"} />
@@ -389,99 +498,36 @@ function Shell() {
             </StaggeredRow>
           </CollapsibleBar>
 
-          {/* Keyed on the tab so each switch flows in rather than cutting. */}
-          <Appear key={tab} style={styles.flex} distance={10}>
-          {tab === "prices" ? (
-            <>
-              <PricesScreen
-                // Rendered by the screen, below the list's own header. The search field
-                // that used to sit above it has moved to the top of the shell.
-                filterBar={
-                  <CollapsibleBar
-                    label="Sort"
-                    value={PRICE_SORTS.find((c) => c.value === sort)?.label ?? ""}
-                    open={filtersOpen}
-                    onToggle={() => setFiltersOpen((v) => !v)}
-                  >
-                    <FilterBar
-                      choices={PRICE_SORTS} value={sort} onChange={setSort}
-                      open={filtersOpen}
-                    />
-                  </CollapsibleBar>
-                }
-                query={priceQuery}
-                onQueryChange={setPriceQuery}
-                bars={prices.bars}
-                sentiment={sentiment.data}
-                alerts={alertSummary.data}
-                sort={sort}
-                symbols={symbols.data}
-                onSelect={setSymbol}
-                onRefresh={refreshPrices}
-              />
-            </>
-          ) : tab === "outlook" ? (
-            <OutlookScreen
-              outlook={outlook.data.outlook}
-              model={outlook.data.model}
-              disclaimer={outlook.data.disclaimer}
-              onSelect={setSymbol}
-              onRefresh={outlook.refresh}
-            />
-          ) : tab === "compare" ? (
-            <CompareScreen bars={prices.bars} onSelect={setSymbol} />
-          ) : tab === "alerts" ? (
-            <AlertsScreen
-              alerts={alerts.items}
-              total={alerts.total}
-              loadingMore={alerts.loadingMore}
-              loading={alerts.loading}
-              onEndReached={alerts.loadMore}
-              onSelect={setSymbol}
-              onRefresh={alerts.refresh}
-              header={
-                <>
-                  <CollapsibleBar
-                    label="Severity"
-                    value={severityChoices.find((c) => c.value === severity)?.label ?? "All"}
-                    open={filtersOpen}
-                    onToggle={() => setFiltersOpen((v) => !v)}
-                  >
-                    <FilterBar
-                      choices={severityChoices} value={severity} onChange={setSeverity}
-                      open={filtersOpen}
-                    />
-                  </CollapsibleBar>
-                </>
-              }
-            />
-          ) : (
-            <NewsScreen
-              news={news.items}
-              total={news.total}
-              loadingMore={news.loadingMore}
-              loading={news.loading}
-              onEndReached={news.loadMore}
-              onRefresh={news.refresh}
-              onOpen={setArticle}
-              header={
-                <>
-                  <CollapsibleBar
-                    label="Sentiment"
-                    value={labelChoices.find((c) => c.value === label)?.label ?? "All"}
-                    open={filtersOpen}
-                    onToggle={() => setFiltersOpen((v) => !v)}
-                  >
-                    <FilterBar
-                      choices={labelChoices} value={label} onChange={setLabel}
-                      open={filtersOpen}
-                    />
-                  </CollapsibleBar>
-                </>
-              }
-            />
-          )}
-          </Appear>
+          {/*
+            The outgoing tab fades out while the incoming one fades in over the top of
+            it, both filling the same box. Fading one out and only then mounting the
+            other left a fifth of a second of blank screen between them — the tail of the
+            exit, the new list's first render and the start of its entrance all land with
+            nothing visible — which read far worse than the hard cut it replaced.
+
+            Overlapping costs almost nothing: the outgoing list is already rendered and
+            laid out, so holding it a moment longer is compositing an existing view at a
+            changing opacity, which the native driver does off the JS thread.
+
+            The switcher's label follows `tab`, so it answers the tap at once rather than
+            waiting for the content to catch up.
+          */}
+          <View style={styles.flex}>
+            {(leavingTab !== null && leavingTab !== tab
+              ? [leavingTab, tab] : [tab]).map((which) => (
+              <Appear
+                key={which}
+                visible={which === tab}
+                onExited={() => setLeavingTab(null)}
+                style={StyleSheet.absoluteFill}
+                distance={10}
+                duration={240}
+                exitDuration={170}
+              >
+                {renderTab(which)}
+              </Appear>
+            ))}
+          </View>
         </>
       )}
 

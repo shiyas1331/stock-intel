@@ -23,7 +23,7 @@ import { Animated, Easing, StyleProp, ViewStyle } from "react-native";
  */
 export function Appear({
   children, style, delay = 0, distance = 12, duration = 260,
-  visible = true, exitDuration = 190,
+  visible = true, exitDuration = 190, onExited,
 }: {
   children: ReactNode;
   style?: StyleProp<ViewStyle>;
@@ -42,10 +42,21 @@ export function Appear({
    * can take its time; an exit is in the way of whatever the user asked for next.
    */
   exitDuration?: number;
+  /**
+   * Called once the exit has run to completion, never when it was cut short. Lets a
+   * caller that is swapping one screen for another wait for the old one to finish
+   * leaving before it mounts the new one, so the two never overlap.
+   */
+  onExited?: () => void;
 }) {
   const anim = useRef(new Animated.Value(0)).current;
   // Mounted state of its own, so the children outlive the decision to hide them.
   const [present, setPresent] = useState(visible);
+  // Held in a ref rather than listed as a dependency below. Callers pass an inline
+  // arrow, which is a new function on every render; as a dependency it would restart
+  // the animation from the top each time the parent re-rendered.
+  const exited = useRef(onExited);
+  exited.current = onExited;
 
   useEffect(() => {
     if (visible) {
@@ -74,7 +85,9 @@ export function Appear({
     }).start(({ finished }) => {
       // Only on a clean finish. An exit cut short by the screen being asked for again
       // must not then unmount it out from under the new entrance.
-      if (finished) setPresent(false);
+      if (!finished) return;
+      setPresent(false);
+      exited.current?.();
     });
   }, [visible, anim, delay, duration, exitDuration]);
 
