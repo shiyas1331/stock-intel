@@ -48,6 +48,7 @@ import {
 } from "./src/api";
 import { Choice, FilterBar } from "./src/FilterBar";
 import { PRICE_SORTS, PriceSort } from "./src/sorting";
+import { CollapsibleBar } from "./src/CollapsibleBar";
 import { SkeletonList } from "./src/Skeleton";
 import { AlertsScreen } from "./src/screens/AlertsScreen";
 import { CompareScreen } from "./src/screens/CompareScreen";
@@ -181,6 +182,10 @@ function Shell() {
     () => LABEL_CHOICES.map((c) => ({ ...c, tint: c.tint ? C[c.tint] : undefined })), [C]);
 
   const [tab, setTab] = useState<Tab>("prices");
+  // Both start closed: the content is what someone came for, and the controls are one tap
+  // away with the current choice still on screen.
+  const [tabsOpen, setTabsOpen] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
   // A selected symbol overlays the tabs rather than replacing them. One piece of state is
   // enough for this depth; a navigation library would be more moving parts than screens.
   const [symbol, setSymbol] = useState<string | null>(null);
@@ -309,24 +314,41 @@ function Shell() {
         <SkeletonList rows={8} />
       ) : (
         <>
-          <View style={styles.tabs}>
-            {TABS.map((t) => (
-              <Pressable
-                key={t.key}
-                onPress={() => setTab(t.key)}
-                style={[styles.tab, tab === t.key && styles.tabActive]}
-              >
-                <Text style={[styles.tabText, tab === t.key && styles.tabTextActive]}>
-                  {t.label}
-                  {counts[t.key] ? ` ${compactCount(counts[t.key])}` : ""}
-                </Text>
-              </Pressable>
-            ))}
-          </View>
+          <CollapsibleBar
+            label="View"
+            value={
+              (TABS.find((t) => t.key === tab)?.label ?? "") +
+              (counts[tab] ? ` · ${compactCount(counts[tab])}` : "")
+            }
+            open={tabsOpen}
+            onToggle={() => setTabsOpen((v) => !v)}
+          >
+            <View style={styles.tabs}>
+              {TABS.map((t) => (
+                <Pressable
+                  key={t.key}
+                  onPress={() => { setTab(t.key); setTabsOpen(false); }}
+                  style={[styles.tab, tab === t.key && styles.tabActive]}
+                >
+                  <Text style={[styles.tabText, tab === t.key && styles.tabTextActive]}>
+                    {t.label}
+                    {counts[t.key] ? ` ${compactCount(counts[t.key])}` : ""}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+          </CollapsibleBar>
 
           {tab === "prices" ? (
             <>
-              <FilterBar choices={PRICE_SORTS} value={sort} onChange={setSort} />
+              <CollapsibleBar
+                label="Sort"
+                value={PRICE_SORTS.find((c) => c.value === sort)?.label ?? ""}
+                open={filtersOpen}
+                onToggle={() => setFiltersOpen((v) => !v)}
+              >
+                <FilterBar choices={PRICE_SORTS} value={sort} onChange={setSort} />
+              </CollapsibleBar>
               <PricesScreen
                 bars={prices.bars}
                 sentiment={sentiment.data}
@@ -349,7 +371,18 @@ function Shell() {
             <CompareScreen bars={prices.bars} onSelect={setSymbol} />
           ) : tab === "alerts" ? (
             <>
-              <FilterBar choices={severityChoices} value={severity} onChange={setSeverity} />
+              <CollapsibleBar
+                label="Severity"
+                value={severityChoices.find((c) => c.value === severity)?.label ?? "All"}
+                open={filtersOpen}
+                onToggle={() => setFiltersOpen((v) => !v)}
+              >
+                <FilterBar
+                  choices={severityChoices}
+                  value={severity}
+                  onChange={setSeverity}
+                />
+              </CollapsibleBar>
               <AlertsScreen
                 alerts={alerts.items}
                 total={alerts.total}
@@ -361,7 +394,14 @@ function Shell() {
             </>
           ) : (
             <>
-              <FilterBar choices={labelChoices} value={label} onChange={setLabel} />
+              <CollapsibleBar
+                label="Sentiment"
+                value={labelChoices.find((c) => c.value === label)?.label ?? "All"}
+                open={filtersOpen}
+                onToggle={() => setFiltersOpen((v) => !v)}
+              >
+                <FilterBar choices={labelChoices} value={label} onChange={setLabel} />
+              </CollapsibleBar>
               <NewsScreen
                 news={news.items}
                 total={news.total}

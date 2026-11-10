@@ -287,7 +287,10 @@ const makeStyles = (C: Palette) => StyleSheet.create({
   },
   rowPressed: { backgroundColor: C.card },
   left: { gap: 3, flex: 1 },
-  right: { alignItems: "flex-end", gap: 3 },
+  // Fixed width, so the sparkline column is straight. Without it the price block sizes
+  // itself to its text and "Rs 199.00" and "Rs 11,482.00" push the chart to different
+  // places on each row, which reads as a wobble down the list.
+  right: { alignItems: "flex-end", gap: 3, width: 104 },
   symbolRow: { flexDirection: "row", alignItems: "center", gap: 7 },
   symbol: { color: C.text, fontSize: 16, fontWeight: "500" },
   dot: { width: 7, height: 7, borderRadius: 4 },
@@ -295,7 +298,10 @@ const makeStyles = (C: Palette) => StyleSheet.create({
   // number; the card gives it its own ground and keeps the two columns apart.
   sparkBox: {
     backgroundColor: C.card, borderRadius: 8, paddingHorizontal: 6, paddingVertical: 4,
-    marginHorizontal: 14,
+    // Asymmetric on purpose: the chart sits close to the price it describes and leaves
+    // the gap on the symbol's side, so the two read as one pairing rather than three
+    // evenly spaced columns.
+    marginLeft: 30, marginRight: 6,
     borderWidth: StyleSheet.hairlineWidth, borderColor: C.line,
   },
   badge: {

@@ -304,6 +304,23 @@ The developer is an experienced Android / React Native engineer; data engineerin
   poll, since it only needs the newest row.
 - Tab counts are abbreviated (2,522 -> "2.5k") and the tab row wraps. Showing the real
   total pushed the fifth tab clean off the right edge — not clipped, unreachable.
+- `python -m tools.check_api` hits every endpoint. It exists because adding cursor
+  parameters to the shared ALERTS and NEWS queries broke `/summary` for every symbol and
+  nothing noticed: the queries gained two parameters, the summary's call site did not, and
+  the app's "Building the summary…" placeholder made a 500 look like work in progress.
+  Endpoints that reuse one another's queries are exactly what a targeted test misses.
+- Loading text names what it is doing and shows the error when there is one. A placeholder
+  that implies progress will hide a broken endpoint for as long as nobody reads the log.
+- The tab row and the filter chips sit behind `CollapsibleBar`, which still states the
+  current choice while collapsed. Hiding the controls is reasonable; hiding *what is
+  selected* is not — a list filtered to High alerts with nothing on screen saying so
+  misleads the reader about their own data.
+- `Collapsible` animates with `Animated`, not `LayoutAnimation`: the latter is not reliably
+  supported under the New Architecture, and silently doing nothing is a worse failure than
+  a few lines of explicit animation.
+- The price column has a fixed width so the sparklines form a straight line down the page;
+  sized to its text, "Rs 199.00" and "Rs 11,482.00" put the chart in different places on
+  each row.
 - The watchlist lives in the `symbols` table, not `config/watchlist.yaml`. The YAML is kept
   as a **seed**: `common/symbols.seed_from_yaml()` inserts anything missing on first use,
   so a fresh database still comes up with the original fifteen.
