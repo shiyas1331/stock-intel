@@ -2,9 +2,8 @@
 
     uvicorn api.main:app --reload --host 0.0.0.0 --port 8000
 
-Prices (Day 4), plus alerts and news sentiment (Day 6) so the app can reach what the
-pipeline already produces. Forecasts arrive with the LSTM; the WebSocket push of Day 9 is
-still outstanding, and until then the app polls.
+Prices (Day 4), alerts and news sentiment (Day 6), and the direction forecast and outlook
+label (Day 8). The WebSocket push of Day 9 is still outstanding; until then the app polls.
 
 Every list endpoint takes `limit` and an optional `symbol`, because the app needs both the
 cross-market view for its tabs and the single-symbol view for a detail screen, and one
@@ -13,13 +12,34 @@ query shape serving both keeps the surface small.
 Endpoints are plain `def`, not `async def`, on purpose: psycopg2 is a blocking driver, so
 FastAPI runs them in its threadpool instead of stalling the event loop.
 """
+import json
 from contextlib import contextmanager
+from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from psycopg2.pool import ThreadedConnectionPool
 
 from common.config import PG_DSN, load_watchlist
+
+# Written beside the model when it is trained. Read as JSON so the API stays free of torch
+# just to quote a number; if it is missing the outlook still works, it simply cannot say
+# how accurate the forecast has been.
+MODEL_META_PATH = Path(__file__).resolve().parents[1] / "models" / "forecast_lstm.json"
+
+
+def _model_meta() -> dict:
+    try:
+        meta = json.loads(MODEL_META_PATH.read_text())
+    except (OSError, ValueError):
+        return {}
+    lstm = next((r for r in meta.get("results", []) if r["name"].startswith("LSTM")), None)
+    return {"version": meta.get("version"), "horizon_min": meta.get("horizon_min"),
+            "accuracy_pct": lstm["accuracy"] if lstm else None,
+            "auc": lstm["auc"] if lstm else None,
+            "beats_majority_baseline": next(
+                (not c["significant"] for c in meta.get("comparisons", [])
+                 if c["against"].startswith("majority")), None) is False}
 
 DEFAULT_WINDOW = 1
 
@@ -232,6 +252,99 @@ def sentiment_summary() -> dict:
     for r in rows:
         r["avg_polarity"] = round(float(r["avg_polarity"]), 4)
     return {"count": len(rows), "symbols": rows}
+
+
+LATEST_FORECASTS = """
+SELECT symbol, ts, horizon_min, direction, prob_up, model_version FROM (
+    SELECT symbol, ts, horizon_min, direction, prob_up, model_version,
+           row_number() OVER (PARTITION BY symbol ORDER BY ts DESC) AS rn
+    FROM forecasts
+) t WHERE rn = 1
+ORDER BY symbol
+"""
+
+FORECASTS = """
+SELECT symbol, ts, horizon_min, direction, prob_up, model_version
+FROM forecasts
+WHERE (%(symbol)s IS NULL OR symbol = %(symbol)s)
+ORDER BY ts DESC
+LIMIT %(limit)s
+"""
+
+# How the two signals combine into one label.
+#
+# Nominally equal weights, but the forecast's contribution is small by construction:
+# prob_up sits near 0.5, so its tilt rarely exceeds +/-0.3, while sentiment polarity uses
+# the full [-1, 1]. Sentiment therefore dominates in practice, which is the right balance
+# given the forecast is not statistically better than always predicting DOWN (PROJECT.md).
+# The components are returned alongside the label so a reader can see which one moved it
+# rather than taking the verdict on trust.
+FORECAST_WEIGHT = 0.5
+SENTIMENT_WEIGHT = 0.5
+OUTLOOK_BAND = 0.15
+
+
+def _outlook_label(score: float) -> str:
+    if score >= OUTLOOK_BAND:
+        return "Bullish"
+    if score <= -OUTLOOK_BAND:
+        return "Bearish"
+    return "Neutral"
+
+
+@app.get("/forecasts")
+def forecasts(
+    symbol: str | None = None,
+    limit: int = Query(50, ge=1, le=500),
+) -> dict:
+    """Direction forecasts, newest first."""
+    with _cursor() as cur:
+        cur.execute(FORECASTS, {"symbol": symbol.upper() if symbol else None,
+                                "limit": limit})
+        rows = _rows(cur)
+    return {"count": len(rows), "model": _model_meta(), "forecasts": rows}
+
+
+@app.get("/outlook")
+def outlook() -> dict:
+    """Bullish / Neutral / Bearish per symbol, from the forecast and news sentiment.
+
+    Educational only, and labelled as such: SEBI rules make Buy/Sell language a regulated
+    activity, and the underlying forecast is barely better than chance in any case.
+    """
+    with _cursor() as cur:
+        cur.execute(LATEST_FORECASTS)
+        latest = {r["symbol"]: r for r in _rows(cur)}
+        cur.execute(SENTIMENT_SUMMARY)
+        sentiment = {r["symbol"]: r for r in _rows(cur)}
+
+    out = []
+    for stock in load_watchlist():
+        sym = stock["symbol"]
+        f, s = latest.get(sym), sentiment.get(sym)
+        forecast_tilt = (float(f["prob_up"]) - 0.5) * 2 if f else 0.0
+        sentiment_tilt = float(s["avg_polarity"]) if s else 0.0
+        score = FORECAST_WEIGHT * forecast_tilt + SENTIMENT_WEIGHT * sentiment_tilt
+        out.append({
+            "symbol": sym,
+            "name": stock["name"],
+            "label": _outlook_label(score),
+            "score": round(score, 4),
+            "forecast": None if not f else {
+                "direction": f["direction"], "prob_up": round(float(f["prob_up"]), 4),
+                "ts": f["ts"], "horizon_min": f["horizon_min"],
+            },
+            "sentiment": None if not s else {
+                "avg_polarity": round(float(s["avg_polarity"]), 4),
+                "headlines": s["headlines"],
+            },
+        })
+    return {
+        "count": len(out),
+        "model": _model_meta(),
+        "disclaimer": "Educational project. Not investment advice.",
+        "outlook": out,
+    }
 
 
 @app.get("/prices/{symbol}")

@@ -1,13 +1,17 @@
 """Spark Structured Streaming: Kafka `ticks` -> windowed OHLCV + indicators -> Postgres.
 
-Writes `price_bars`, and (Day 6) scores each micro-batch with the Isolation Forest and
-writes `alerts`. Scoring runs in a separate transaction after the bars are committed,
-so a model problem can never cost us the bars, which are the primary product.
+Writes `price_bars`, and scores each micro-batch with the Isolation Forest into `alerts`
+(Day 6) and the direction model into `forecasts` (Day 8). Both run in their own
+transaction after the bars are committed, so a model problem can never cost us the bars,
+which are the primary product. Each model also checks that its bar width matches the
+job's, since a 1-minute model asked to read 5-minute bars fails silently rather than
+loudly.
 
     python -m spark.stream_bars                          # 1-minute windows, from latest
     python -m spark.stream_bars --from-beginning         # replay the whole topic
     python -m spark.stream_bars --window-minutes 5       # 5-minute bars
-    python -m spark.stream_bars --no-alerts              # bars only, skip scoring
+    python -m spark.stream_bars --no-alerts              # skip anomaly scoring
+    python -m spark.stream_bars --no-forecasts           # skip direction forecasts
 
 Event-time tumbling windows aggregate incoming bars into OHLCV. Because `ts` carries the
 original market time, windows stay correct no matter how fast the producer replays.
@@ -28,6 +32,7 @@ from psycopg2.extras import execute_values
 from common.config import KAFKA_BOOTSTRAP, PG_DSN, TICKS_TOPIC
 from common.sparkenv import configure
 from ml.score_anomaly import DEFAULT_COOLDOWN_MINUTES, DEFAULT_MODEL, AnomalyScorer
+from ml.score_forecast import DEFAULT_MODEL as FORECAST_MODEL, ForecastScorer
 
 configure()
 
@@ -88,10 +93,15 @@ SELECT symbol, ts, open, high, low, close, volume FROM (
 """
 
 
-def _read_history(cur, symbols: tuple, window_minutes: int,
-                  before: pd.Timestamp) -> pd.DataFrame:
-    """The LOOKBACK bars per symbol immediately before `before`, as rolling-window lead-in."""
-    cur.execute(HISTORY, (window_minutes, symbols, before.to_pydatetime(), LOOKBACK))
+def _read_history(cur, symbols: tuple, window_minutes: int, before: pd.Timestamp,
+                  lookback: int = LOOKBACK) -> pd.DataFrame:
+    """The `lookback` bars per symbol immediately before `before`, as rolling-window lead-in.
+
+    The indicators need LOOKBACK bars, but the direction model needs its whole sequence
+    plus that model's own warm-up, so the deepest consumer sets the depth. Reading once at
+    the widest depth beats two queries for overlapping ranges.
+    """
+    cur.execute(HISTORY, (window_minutes, symbols, before.to_pydatetime(), lookback))
     hist = pd.DataFrame(
         cur.fetchall(),
         columns=["symbol", "ts", "open", "high", "low", "close", "volume"])
@@ -155,7 +165,8 @@ def _rows_for_insert(enriched: pd.DataFrame, window_minutes: int) -> list[tuple]
     return rows
 
 
-def make_writer(window_minutes: int, scorer: AnomalyScorer | None):
+def make_writer(window_minutes: int, scorer: AnomalyScorer | None,
+                forecaster: ForecastScorer | None):
     """Build the foreachBatch callback. Runs on the driver, once per micro-batch."""
 
     def write_batch(batch_df, batch_id: int) -> None:
@@ -165,8 +176,9 @@ def make_writer(window_minutes: int, scorer: AnomalyScorer | None):
         new["ts"] = pd.to_datetime(new["ts"], utc=True)
         symbols = tuple(new["symbol"].unique())
 
+        lookback = max(LOOKBACK, forecaster.lookback if forecaster else 0)
         with psycopg2.connect(PG_DSN) as conn, conn.cursor() as cur:
-            hist = _read_history(cur, symbols, window_minutes, new['ts'].min())
+            hist = _read_history(cur, symbols, window_minutes, new['ts'].min(), lookback)
             enriched = _with_indicators(new, hist)
             execute_values(cur, UPSERT, _rows_for_insert(enriched, window_minutes))
             conn.commit()
@@ -181,12 +193,23 @@ def make_writer(window_minutes: int, scorer: AnomalyScorer | None):
             except Exception as exc:  # noqa: BLE001 - never let scoring stop ingestion
                 print(f"batch {batch_id}: anomaly scoring failed: {exc!r}", flush=True)
 
+        forecasts = 0
+        if forecaster is not None:
+            try:
+                with psycopg2.connect(PG_DSN) as conn, conn.cursor() as cur:
+                    forecasts = forecaster.score(cur, new, hist)
+                    conn.commit()
+            except Exception as exc:  # noqa: BLE001 - same reasoning as above
+                print(f"batch {batch_id}: forecasting failed: {exc!r}", flush=True)
+
         lag = ""
         if new["produced_at_ms"].notna().any():
             now_ms = pd.Timestamp.now(tz="UTC").timestamp() * 1000
             lag = f"  lag={int(now_ms - new['produced_at_ms'].max())}ms"
         alert_note = f", {alerts} alerts" if alerts else ""
-        print(f"batch {batch_id}: {len(new)} bars, {len(symbols)} symbols{alert_note}, "
+        forecast_note = f", {forecasts} forecasts" if forecasts else ""
+        print(f"batch {batch_id}: {len(new)} bars, {len(symbols)} symbols"
+              f"{alert_note}{forecast_note}, "
               f"up to {new['ts'].max():%Y-%m-%d %H:%M}{lag}", flush=True)
 
     return write_batch
@@ -220,6 +243,9 @@ def main() -> None:
     ap.add_argument("--no-alerts", action="store_true",
                     help="skip Isolation Forest scoring; write bars only")
     ap.add_argument("--model", default=DEFAULT_MODEL)
+    ap.add_argument("--no-forecasts", action="store_true",
+                    help="skip direction forecasts; write bars (and alerts) only")
+    ap.add_argument("--forecast-model", default=FORECAST_MODEL)
     ap.add_argument("--cooldown-minutes", type=int, default=DEFAULT_COOLDOWN_MINUTES,
                     help="suppress repeat alerts per symbol unless severity rises")
     ap.add_argument("--checkpoint", default=None,
@@ -239,6 +265,20 @@ def main() -> None:
             )
         print(f"Anomaly model {args.model} (trained {scorer.trained_at}), "
               f"{args.cooldown_minutes}m cooldown.", flush=True)
+
+    forecaster = None
+    if not args.no_forecasts:
+        forecaster = ForecastScorer(args.forecast_model)
+        if forecaster.window_minutes != args.window_minutes:
+            sys.exit(
+                f"{args.forecast_model} was trained on {forecaster.window_minutes}m bars "
+                f"but this job runs {args.window_minutes}m windows. Retrain with "
+                f"`python -m ml.train_lstm --interval {args.window_minutes}m`, or pass "
+                f"--no-forecasts."
+            )
+        print(f"Forecast model {args.forecast_model} ({forecaster.version}), "
+              f"{forecaster.horizon_min}min horizon, "
+              f"measured accuracy {forecaster.accuracy}%.", flush=True)
 
     spark = build_session(args.window_minutes)
     spark.sparkContext.setLogLevel("WARN")
@@ -283,14 +323,15 @@ def main() -> None:
     query = (
         windowed.writeStream
         .outputMode("append")  # emit a window once the watermark closes it
-        .foreachBatch(make_writer(args.window_minutes, scorer))
+        .foreachBatch(make_writer(args.window_minutes, scorer, forecaster))
         .option("checkpointLocation", checkpoint)
         .trigger(processingTime=f"{args.trigger_seconds} seconds")
         .start()
     )
 
     print(f"Streaming {TICKS_TOPIC} -> price_bars"
-          f"{'' if scorer is None else ' + alerts'} "
+          f"{'' if scorer is None else ' + alerts'}"
+          f"{'' if forecaster is None else ' + forecasts'} "
           f"({args.window_minutes}m windows, checkpoint {checkpoint}). Ctrl-C to stop.",
           flush=True)
     try:
