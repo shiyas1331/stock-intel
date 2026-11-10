@@ -10,6 +10,7 @@ import {
   fetchSummary,
 } from "../api";
 import { Chart } from "../Chart";
+import { Appear } from "../Appear";
 import { SkeletonDetail } from "../Skeleton";
 import { Choice, FilterBar } from "../FilterBar";
 import { Palette, dayAndClock, inr, outlookColor, severityColor, useTheme } from "../theme";
@@ -80,8 +81,13 @@ export function SymbolScreen({ symbol, onOpen }: Props) {
   const model = outlookAll.data.model;
 
   const bars = series.data;
-  // Nothing at all yet: show the page's own shape rather than an empty scroll view.
-  const booting = series.loading && bars.length === 0;
+  // Wait for the outlook as well as the bars, even though they are separate polls.
+  // Painting as soon as the bars land meant the page appeared without its outlook card
+  // and then grew one, shoving the chart and everything below it down the screen a
+  // moment after the reader's eyes had settled on it. Holding the skeleton until both
+  // have answered costs a few hundred milliseconds and buys a page that arrives whole.
+  const booting =
+    (series.loading && bars.length === 0) || outlookAll.data.outlook.length === 0;
   const last = bars.length ? bars[bars.length - 1] : null;
 
   if (booting) {
@@ -89,6 +95,7 @@ export function SymbolScreen({ symbol, onOpen }: Props) {
   }
 
   return (
+    <Appear style={styles.flex}>
     <ScrollView
       contentContainerStyle={styles.body}
       // Index 1 is the section tabs. stickyHeaderIndices counts direct children, so the
@@ -242,10 +249,12 @@ export function SymbolScreen({ symbol, onOpen }: Props) {
         Educational project. Not investment advice.
       </Text>
     </ScrollView>
+    </Appear>
   );
 }
 
 const makeStyles = (C: Palette) => StyleSheet.create({
+  flex: { flex: 1 },
   body: { padding: 20, paddingBottom: 36, gap: 4 },
   stickyTabs: {
     backgroundColor: C.bg,

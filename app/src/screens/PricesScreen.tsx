@@ -6,7 +6,6 @@ import {
   RefreshControl,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from "react-native";
 
@@ -31,6 +30,12 @@ type Props = {
   symbols: SymbolRow[];
   /** The sort control, rendered under the search field rather than above it. */
   filterBar?: ReactNode;
+  /**
+   * The search text, owned by the shell. The field itself sits above the view switcher
+   * at the very top of the screen, which is outside this component's tree.
+   */
+  query: string;
+  onQueryChange: (next: string) => void;
   onSelect: (symbol: string) => void;
   onRefresh: () => void;
 };
@@ -72,12 +77,12 @@ function SentimentDot({ polarity }: { polarity: number | undefined }) {
 }
 
 export function PricesScreen({
-  bars, sentiment, alerts, sort, symbols, filterBar, onSelect, onRefresh,
+  bars, sentiment, alerts, sort, symbols, filterBar, query, onQueryChange,
+  onSelect, onRefresh,
 }: Props) {
   const C = useTheme();
   const styles = useMemo(() => makeStyles(C), [C]);
 
-  const [query, setQuery] = useState("");
   const [adding, setAdding] = useState<string | null>(null);
   const [addError, setAddError] = useState<string | null>(null);
   const [found, setFound] = useState<SymbolSearchResult[]>([]);
@@ -142,7 +147,7 @@ export function PricesScreen({
     setAddError(null);
     try {
       await addSymbol(result.symbol, result.name);
-      setQuery("");
+      onQueryChange("");
       setFound([]);
       onRefresh();
     } catch (err) {
@@ -154,22 +159,11 @@ export function PricesScreen({
 
   return (
     <View style={styles.screen}>
-      {/*
-        Outside the list, so it stays put. As a ListHeaderComponent it scrolled away with
-        the rows, and searching a long list meant scrolling back to the top to retype.
-        The results and the waiting rows stay inside the list, because those are content.
-      */}
-      <View style={styles.searchBar}>
-        <TextInput
-          value={query}
-          onChangeText={(next) => { setQuery(next); setAddError(null); }}
-          placeholder="Search a company or ticker"
-          placeholderTextColor={C.dim}
-          autoCorrect={false}
-          style={styles.input}
-        />
-        {addError ? <Text style={styles.addError}>{addError}</Text> : null}
-      </View>
+      {addError ? (
+        <View style={styles.searchBar}>
+          <Text style={styles.addError}>{addError}</Text>
+        </View>
+      ) : null}
 
       {filterBar}
 
@@ -324,11 +318,6 @@ const makeStyles = (C: Palette) => StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.line,
   },
   headerBlock: { paddingHorizontal: 16, paddingTop: 8, gap: 2 },
-  input: {
-    backgroundColor: C.card, borderRadius: 10, paddingHorizontal: 13, paddingVertical: 10,
-    color: C.text, fontSize: 14,
-    borderWidth: StyleSheet.hairlineWidth, borderColor: C.line,
-  },
   addButton: {
     backgroundColor: C.text, borderRadius: 8, paddingVertical: 6, paddingHorizontal: 14,
     alignItems: "center", minWidth: 58,

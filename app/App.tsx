@@ -51,6 +51,7 @@ import { PRICE_SORTS, PriceSort } from "./src/sorting";
 import { CollapsibleBar } from "./src/CollapsibleBar";
 import { StaggeredRow } from "./src/StaggeredRow";
 import { SearchField } from "./src/SearchField";
+import { Appear } from "./src/Appear";
 import { SkeletonList } from "./src/Skeleton";
 import { AlertsScreen } from "./src/screens/AlertsScreen";
 import { CompareScreen } from "./src/screens/CompareScreen";
@@ -189,6 +190,10 @@ function Shell() {
   const [tabsOpen, setTabsOpen] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [listSearch, setListSearch] = useState("");
+  // The Prices search is a different search — it looks up companies to add, rather than
+  // filtering rows already on screen — but it occupies the same slot, so the shell owns
+  // the text for both and hands this one down.
+  const [priceQuery, setPriceQuery] = useState("");
   // A selected symbol overlays the tabs rather than replacing them. One piece of state is
   // enough for this depth; a navigation library would be more moving parts than screens.
   const [symbol, setSymbol] = useState<string | null>(null);
@@ -339,6 +344,22 @@ function Shell() {
         <SkeletonList rows={8} />
       ) : (
         <>
+          {/*
+            Above the view switcher, not below it. Search is the first thing anyone does
+            on a list this long, so it belongs at the top of the screen rather than
+            wedged between the tab switcher and the filter — which is where it reads as
+            just another control in a stack of them.
+          */}
+          {tab === "prices" || tab === "alerts" || tab === "news" ? (
+            <SearchField
+              value={tab === "prices" ? priceQuery : listSearch}
+              onChange={tab === "prices" ? setPriceQuery : setListSearch}
+              placeholder={
+                tab === "prices" ? "Search a company or ticker" : "Filter by symbol"
+              }
+            />
+          ) : null}
+
           <CollapsibleBar
             label="View"
             value={
@@ -364,12 +385,13 @@ function Shell() {
             </StaggeredRow>
           </CollapsibleBar>
 
+          {/* Keyed on the tab so each switch flows in rather than cutting. */}
+          <Appear key={tab} style={styles.flex} distance={10}>
           {tab === "prices" ? (
             <>
               <PricesScreen
-                // Rendered by the screen so it sits *below* the search field: looking
-                // something up is the commoner action, and it should be the first thing
-                // under the heading rather than buried beneath a sort control.
+                // Rendered by the screen, below the list's own header. The search field
+                // that used to sit above it has moved to the top of the shell.
                 filterBar={
                   <CollapsibleBar
                     label="Sort"
@@ -383,6 +405,8 @@ function Shell() {
                     />
                   </CollapsibleBar>
                 }
+                query={priceQuery}
+                onQueryChange={setPriceQuery}
                 bars={prices.bars}
                 sentiment={sentiment.data}
                 alerts={alertSummary.data}
@@ -413,11 +437,6 @@ function Shell() {
               onRefresh={alerts.refresh}
               header={
                 <>
-                  <SearchField
-                    value={listSearch}
-                    onChange={setListSearch}
-                    placeholder="Filter by symbol"
-                  />
                   <CollapsibleBar
                     label="Severity"
                     value={severityChoices.find((c) => c.value === severity)?.label ?? "All"}
@@ -443,11 +462,6 @@ function Shell() {
               onOpen={setArticle}
               header={
                 <>
-                  <SearchField
-                    value={listSearch}
-                    onChange={setListSearch}
-                    placeholder="Filter by symbol"
-                  />
                   <CollapsibleBar
                     label="Sentiment"
                     value={labelChoices.find((c) => c.value === label)?.label ?? "All"}
@@ -463,6 +477,7 @@ function Shell() {
               }
             />
           )}
+          </Appear>
         </>
       )}
 
@@ -473,9 +488,13 @@ function Shell() {
         underneath, the FlatList keeps its offset for free.
       */}
       {symbol ? (
-        <View
+        // Keyed on the symbol so tapping a second stock from a comparison replays the
+        // entrance rather than silently swapping the contents of a page already on screen.
+        <Appear
+          key={symbol}
           style={[styles.overlay,
                   { paddingTop: insets.top, paddingBottom: insets.bottom }]}
+          distance={16}
         >
           <ScreenHeader
             title={symbol}
@@ -483,16 +502,18 @@ function Shell() {
             onBack={() => setSymbol(null)}
           />
           <SymbolScreen symbol={symbol} onOpen={setArticle} />
-        </View>
+        </Appear>
       ) : null}
 
       {article ? (
-        <View
+        <Appear
+          key={article.url}
           style={[styles.overlay,
                   { paddingTop: insets.top, paddingBottom: insets.bottom }]}
+          distance={16}
         >
           <ArticleScreen item={article} onClose={() => setArticle(null)} />
-        </View>
+        </Appear>
       ) : null}
     </SafeAreaView>
   );
@@ -500,6 +521,7 @@ function Shell() {
 
 const makeStyles = (C: Palette) => StyleSheet.create({
   safe: { flex: 1, backgroundColor: C.bg },
+  flex: { flex: 1 },
   headerRow: {
     flexDirection: "row", alignItems: "center", justifyContent: "space-between",
   },
