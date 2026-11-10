@@ -366,17 +366,30 @@ filters on it. Messages produced before the field existed have NULL and are skip
 is correct — they are historical replays already processed.
 
 ## Known gaps
-- **The dataset the evaluation describes is commit `bbec825`.** Market history was refreshed on
-  10 Nov 2026, and yfinance only serves 1-minute bars for 7 days and 5-minute for 60, so
-  the refresh replaced the files rather than extending them: the 8-16 Oct 1-minute window
-  and the 23 Jul - 10 Sep 5-minute window are no longer on disk. They are still in
-  Postgres, and `git checkout bbec825 -- data/history` restores the exact files the recorded
-  results were computed from. Re-run the training from there to reproduce them.
-- The evaluation figures recorded above (873 alerts, 1,654 candidates, the sentiment and
-  forecast tables) are for the **original fifteen symbols** as of 9 Nov 2026. WIPRO,
-  TATAPOWER and TATASTEEL were added on 10 Nov to exercise the dynamic watchlist; live
-  counts now read 18 symbols, 1,134 alerts and 42,774 forecasts. Re-measure before quoting,
-  or state the dataset the figure describes.
+- `download_history` **merges** each download with the existing Parquet rather than
+  replacing it (concat, dedupe on `ts`), so refreshing extends the record instead of
+  sliding a window over it. Confirmed on 10 Nov: after a refresh AXISBANK's 5-minute file
+  still begins 23 Jul and now reaches 9 Nov, 75 trading days. A worry that the refresh
+  would discard the evaluation's training window was unfounded — it is still there.
+- The 1-minute record has a genuine gap, 17 Oct to 2 Nov. yfinance serves 1-minute bars
+  for seven days only, and nothing ran between 18 Oct and 10 Nov, so those days were never
+  captured and cannot be recovered. The 5-minute record is continuous.
+- **The recorded evaluation figures describe a smaller dataset than the one now live.**
+  The anomaly tables (873 alerts from 1,654 candidates), the news relevance measurement and
+  the forecast baselines were all computed on the original fifteen symbols with data to
+  16 Oct. After the 10 Nov refresh the database holds 19 symbols with data to 9 Nov:
+
+  | | recorded | live after refresh |
+  |---|---|---|
+  | symbols | 15 | 19 |
+  | 1m bars | 33,551 | 85,991 |
+  | 5m bars | 65,792 | 100,065 |
+  | alerts | 873 | 2,522 (414 high, 848 medium, 1,260 low) |
+  | forecasts | 40,112 | 60,952 |
+
+  Quote the recorded figures with the dataset stated, or re-run the measurements against
+  the current data. The models themselves were not retrained, so the forecast's 51.83%
+  still describes its own held-out test set.
 - The producer reads the watchlist once at startup, so a newly added symbol only joins the
   *live* stream on its next restart. Its history is backfilled immediately, so this is
   invisible until a live market-hours run.

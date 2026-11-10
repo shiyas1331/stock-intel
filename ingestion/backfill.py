@@ -71,12 +71,32 @@ def backfill(symbol: str, interval: str = "1m", dsn: str = PG_DSN) -> int:
 def main() -> None:
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("symbols", nargs="+")
-    ap.add_argument("--interval", default="1m", choices=["1m", "5m"])
+    ap.add_argument("symbols", nargs="*", help="symbols to backfill; omit with --all")
+    ap.add_argument("--all", action="store_true",
+                    help="every enabled symbol in the watchlist")
+    ap.add_argument("--interval", default="1m", choices=["1m", "5m", "both"])
     args = ap.parse_args()
-    for symbol in args.symbols:
-        written = backfill(symbol.upper(), args.interval)
-        print(f"{symbol.upper()}: {written} bars written")
+
+    if args.all:
+        from common.symbols import load_symbols
+        wanted = [s["symbol"] for s in load_symbols()]
+    elif args.symbols:
+        wanted = [s.upper() for s in args.symbols]
+    else:
+        ap.error("name at least one symbol, or pass --all")
+
+    intervals = ["1m", "5m"] if args.interval == "both" else [args.interval]
+    total = 0
+    for symbol in wanted:
+        for interval in intervals:
+            try:
+                written = backfill(symbol, interval)
+            except FileNotFoundError:
+                # Normal when only one interval has been downloaded for a symbol.
+                continue
+            total += written
+            print(f"  {symbol}: {written} {interval} bars")
+    print(f"{total} bars written in total")
 
 
 if __name__ == "__main__":
