@@ -16,12 +16,15 @@ import json
 from contextlib import contextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Query
+from pydantic import BaseModel, Field
 from fastapi.middleware.cors import CORSMiddleware
 from psycopg2.pool import ThreadedConnectionPool
 
 from api.summarize import build_summary
-from common.config import PG_DSN, load_watchlist
+from common.config import PG_DSN
+from common.config import HISTORY_DIR
+from common.symbols import add_symbol, load_symbols, seed_from_yaml, set_history_status
 
 # Written beside the model when it is trained. Read as JSON so the API stays free of torch
 # just to quote a number; if it is missing the outlook still works, it simply cannot say
@@ -62,6 +65,8 @@ _pool: ThreadedConnectionPool | None = None
 def _open_pool() -> None:
     global _pool
     _pool = ThreadedConnectionPool(minconn=1, maxconn=8, dsn=PG_DSN)
+    # A fresh database comes up with the YAML's fifteen rather than an empty watchlist.
+    seed_from_yaml()
 
 
 @app.on_event("shutdown")
@@ -127,11 +132,90 @@ def health() -> dict:
     return {"status": "ok", "price_bars": bars}
 
 
+class NewSymbol(BaseModel):
+    """What the client must supply to add a stock.
+
+    Only `symbol` is required. `yahoo` defaults to the NSE suffix, since this is an Indian
+    market project and typing "RELIANCE.NS" every time is friction for no benefit — but it
+    stays overridable, because the exchange suffix is exactly the thing that differs for
+    anything outside NSE.
+    """
+    symbol: str = Field(min_length=1, max_length=20, pattern=r"^[A-Za-z0-9&.\-]+$")
+    name: str | None = Field(default=None, max_length=120)
+    yahoo: str | None = Field(default=None, max_length=40)
+    aliases: list[str] = Field(default_factory=list)
+    exclude: list[str] = Field(default_factory=list)
+
+
+def _download_history(symbol: str, yahoo: str, name: str) -> None:
+    """Fetch this symbol's bars, then record whether it worked.
+
+    Runs after the response has been sent. yfinance is imported here rather than at module
+    scope so the API does not pull it in at startup just to serve prices, and because a
+    bad ticker should surface as a `failed` row the client can show, not an import-time
+    problem.
+    """
+    try:
+        from ingestion.download_history import download
+
+        stock = {"symbol": symbol, "yahoo": yahoo, "name": name}
+        got = False
+        for interval in ("5m", "1m"):
+            try:
+                download(interval, [stock])
+            except Exception as exc:  # noqa: BLE001 - one interval failing is survivable
+                print(f"{symbol}: {interval} download failed: {exc!r}", flush=True)
+            if (HISTORY_DIR / interval / f"{symbol}.parquet").exists():
+                got = True
+        if got:
+            set_history_status(symbol, "ready")
+        else:
+            # Far and away the likeliest cause: the ticker does not exist on Yahoo.
+            set_history_status(symbol, "failed",
+                               f"Yahoo returned no bars for {yahoo}. Check the ticker.")
+    except Exception as exc:  # noqa: BLE001
+        set_history_status(symbol, "failed", str(exc)[:400])
+
+
 @app.get("/symbols")
 def symbols() -> dict:
-    return {"symbols": [
-        {"symbol": s["symbol"], "name": s["name"]} for s in load_watchlist()
+    """The watchlist, including symbols whose history is still downloading."""
+    rows = load_symbols(enabled_only=False, include_failed=True)
+    return {"count": len(rows), "symbols": [
+        {"symbol": s["symbol"], "name": s["name"], "yahoo": s["yahoo"],
+         "status": s["history_status"], "error": s["history_error"],
+         "enabled": s["enabled"]}
+        for s in rows
     ]}
+
+
+@app.post("/symbols", status_code=201)
+def create_symbol(body: NewSymbol, background: BackgroundTasks) -> dict:
+    """Add a stock to the watchlist and start fetching its history.
+
+    The row is created immediately as `pending` and the download runs afterwards, because
+    Yahoo can take several seconds and a request that blocks on it looks broken. The
+    client polls /symbols to see it turn `ready` or `failed`.
+    """
+    sym = body.symbol.upper()
+    existing = {s["symbol"] for s in load_symbols(enabled_only=False,
+                                                 include_failed=True)}
+    if sym in existing:
+        raise HTTPException(409, f"{sym} is already on the watchlist")
+
+    yahoo = body.yahoo or f"{sym}.NS"
+    name = body.name or sym
+    # Default the alias to the name: without one, nothing would ever match a headline, and
+    # the symbol would silently collect no news at all.
+    aliases = body.aliases or ([name] if name != sym else [sym])
+
+    row = add_symbol(sym, yahoo, name, aliases, body.exclude)
+    if row is None:
+        raise HTTPException(409, f"{sym} is already on the watchlist")
+
+    background.add_task(_download_history, sym, yahoo, name)
+    return {"symbol": sym, "name": name, "yahoo": yahoo, "status": "pending",
+            "note": "History is downloading. Poll /symbols for status."}
 
 
 @app.get("/prices/latest")
@@ -320,7 +404,7 @@ def outlook() -> dict:
         sentiment = {r["symbol"]: r for r in _rows(cur)}
 
     out = []
-    for stock in load_watchlist():
+    for stock in load_symbols():
         sym = stock["symbol"]
         f, s = latest.get(sym), sentiment.get(sym)
         forecast_tilt = (float(f["prob_up"]) - 0.5) * 2 if f else 0.0
@@ -410,7 +494,7 @@ def compare(
     if len(set(wanted)) != len(wanted):
         raise HTTPException(400, "symbols must be distinct")
 
-    known = {s["symbol"]: s["name"] for s in load_watchlist()}
+    known = {s["symbol"]: s["name"] for s in load_symbols()}
     unknown = [s for s in wanted if s not in known]
     if unknown:
         raise HTTPException(404, f"not in the watchlist: {', '.join(unknown)}")

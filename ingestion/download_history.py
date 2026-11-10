@@ -10,7 +10,8 @@ import time
 import pandas as pd
 import yfinance as yf
 
-from common.config import DATA_DIR, HISTORY_DIR, load_watchlist
+from common.config import DATA_DIR, HISTORY_DIR
+from common.symbols import load_symbols, seed_from_yaml
 from common.marketdata import normalise_bars
 
 PERIODS = {"1m": "7d", "5m": "60d"}
@@ -73,7 +74,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--intervals", nargs="+", choices=list(PERIODS), default=list(PERIODS))
     args = ap.parse_args()
-    stocks = load_watchlist()
+    seed_from_yaml()
+    stocks = load_symbols()
     for interval in args.intervals:
         download(interval, stocks)
 

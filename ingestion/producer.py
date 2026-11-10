@@ -19,7 +19,8 @@ import time
 
 import pandas as pd
 
-from common.config import HISTORY_DIR, KAFKA_BOOTSTRAP, TICKS_TOPIC, load_watchlist
+from common.config import HISTORY_DIR, KAFKA_BOOTSTRAP, TICKS_TOPIC
+from common.symbols import load_symbols, seed_from_yaml
 from common.kafka_io import JsonProducer
 from common.marketdata import IST, bar_to_message, market_open, normalise_bars
 
@@ -128,7 +129,10 @@ def main():
     signal.signal(signal.SIGINT, _stop)
     signal.signal(signal.SIGTERM, _stop)
 
-    stocks = load_watchlist()
+    seed_from_yaml()
+    # ready_only: a symbol added through the API has no Parquet file until its download
+    # finishes, and replaying it would only print "no history" on every pass.
+    stocks = load_symbols(ready_only=True)
     if args.symbols:
         wanted = {s.upper() for s in args.symbols}
         stocks = [s for s in stocks if s["symbol"] in wanted]

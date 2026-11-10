@@ -103,6 +103,17 @@ export type OutlookResponse = {
   outlook: Outlook[];
 };
 
+export type SymbolStatus = "pending" | "ready" | "failed";
+
+export type SymbolRow = {
+  symbol: string;
+  name: string;
+  yahoo: string;
+  status: SymbolStatus;
+  error: string | null;
+  enabled: boolean;
+};
+
 export type CompareEntry = {
   symbol: string;
   name: string;
@@ -184,6 +195,25 @@ export async function fetchNews(q: NewsQuery = {},
 export async function fetchAlertSummary(signal?: AbortSignal): Promise<AlertSummary[]> {
   const json = await getJson<{ symbols: AlertSummary[] }>("/alerts/summary", signal);
   return json.symbols;
+}
+
+export async function fetchSymbols(signal?: AbortSignal): Promise<SymbolRow[]> {
+  const json = await getJson<{ symbols: SymbolRow[] }>("/symbols", signal);
+  return json.symbols;
+}
+
+/** Adds the stock and returns once the row exists; the history download continues after. */
+export async function addSymbol(symbol: string, name?: string): Promise<SymbolRow> {
+  const res = await fetch(`${API_BASE}/symbols`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ symbol, name: name || undefined }),
+  });
+  if (!res.ok) {
+    const detail = await res.json().catch(() => null);
+    throw new Error(detail?.detail ?? `API returned ${res.status}`);
+  }
+  return (await res.json()) as SymbolRow;
 }
 
 export async function fetchCompare(symbols: string[], limit = 120,

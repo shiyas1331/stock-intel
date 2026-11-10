@@ -1,13 +1,16 @@
+import { useMemo, useState } from "react";
 import {
+  ActivityIndicator,
   FlatList,
   Pressable,
   RefreshControl,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from "react-native";
 
-import { AlertSummary, Bar, SentimentSummary } from "../api";
+import { AlertSummary, Bar, SentimentSummary, SymbolRow, addSymbol } from "../api";
 import { PriceSort, sortBars } from "../sorting";
 import { C, SEVERITY_COLOR, inr } from "../theme";
 
@@ -16,9 +19,13 @@ type Props = {
   sentiment: SentimentSummary[];
   alerts: AlertSummary[];
   sort: PriceSort;
+  symbols: SymbolRow[];
   onSelect: (symbol: string) => void;
   onRefresh: () => void;
 };
+
+/** A watchlist entry with no bars yet — newly added, or its download failed. */
+type Waiting = { symbol: string; name: string; status: SymbolRow["status"]; error: string | null };
 
 /**
  * Alert count for the symbol, coloured by the worst severity it has.
@@ -48,16 +55,91 @@ function SentimentDot({ polarity }: { polarity: number | undefined }) {
 }
 
 export function PricesScreen({
-  bars, sentiment, alerts, sort, onSelect, onRefresh,
+  bars, sentiment, alerts, sort, symbols, onSelect, onRefresh,
 }: Props) {
+  const [query, setQuery] = useState("");
+  const [adding, setAdding] = useState(false);
+  const [addError, setAddError] = useState<string | null>(null);
+
   const polarity = new Map(sentiment.map((s) => [s.symbol, s.avg_polarity]));
   const alertBy = new Map(alerts.map((a) => [a.symbol, a]));
-  const ordered = sortBars(bars, sort);
+
+  const needle = query.trim().toUpperCase();
+  const matches = (symbol: string, name: string) =>
+    !needle || symbol.includes(needle) || name.toUpperCase().includes(needle);
+
+  const ordered = sortBars(bars, sort).filter((b) =>
+    matches(b.symbol, symbols.find((s) => s.symbol === b.symbol)?.name ?? ""));
+
+  // Symbols the watchlist knows about but that have produced no bars yet. Without these
+  // a stock added a moment ago would simply not appear, which reads as the add failing.
+  const withBars = new Set(bars.map((b) => b.symbol));
+  const waiting: Waiting[] = symbols
+    .filter((s) => !withBars.has(s.symbol) && matches(s.symbol, s.name))
+    .map((s) => ({ symbol: s.symbol, name: s.name, status: s.status, error: s.error }));
+
+  const known = useMemo(
+    () => new Set(symbols.map((s) => s.symbol)), [symbols]);
+  const canAdd = needle.length >= 2 && !known.has(needle) && ordered.length === 0;
+
+  const submit = async () => {
+    setAdding(true);
+    setAddError(null);
+    try {
+      await addSymbol(needle);
+      setQuery("");
+      onRefresh();
+    } catch (err) {
+      setAddError(err instanceof Error ? err.message : "Could not add it");
+    } finally {
+      setAdding(false);
+    }
+  };
 
   return (
     <FlatList
       data={ordered}
       keyExtractor={(b) => b.symbol}
+      keyboardShouldPersistTaps="handled"
+      ListHeaderComponent={
+        <View style={styles.search}>
+          <TextInput
+            value={query}
+            onChangeText={(next) => { setQuery(next); setAddError(null); }}
+            placeholder="Search, or type a ticker to add"
+            placeholderTextColor={C.dim}
+            autoCapitalize="characters"
+            autoCorrect={false}
+            style={styles.input}
+          />
+          {canAdd ? (
+            <Pressable onPress={submit} disabled={adding} style={styles.addButton}>
+              {adding ? (
+                <ActivityIndicator color={C.bg} size="small" />
+              ) : (
+                <Text style={styles.addText}>Add {needle}</Text>
+              )}
+            </Pressable>
+          ) : null}
+          {addError ? <Text style={styles.addError}>{addError}</Text> : null}
+          {waiting.map((w) => (
+            <View key={w.symbol} style={styles.waitRow}>
+              <Text style={styles.waitSymbol}>{w.symbol}</Text>
+              <Text
+                style={[styles.waitStatus,
+                        { color: w.status === "failed" ? C.down : C.dim }]}
+                numberOfLines={2}
+              >
+                {w.status === "pending"
+                  ? "downloading history…"
+                  : w.status === "failed"
+                    ? (w.error ?? "could not fetch history")
+                    : "waiting for the first bars"}
+              </Text>
+            </View>
+          ))}
+        </View>
+      }
       contentContainerStyle={styles.list}
       refreshControl={
         <RefreshControl refreshing={false} onRefresh={onRefresh} tintColor={C.dim} />
@@ -92,9 +174,17 @@ export function PricesScreen({
         );
       }}
       ListEmptyComponent={
-        <View style={styles.center}>
-          <Text style={styles.sub}>No bars yet. Run the producer and the Spark job.</Text>
-        </View>
+        // Undefined rather than null: FlatList's prop accepts an element or a component,
+        // not null, and the waiting rows in the header already say what is going on.
+        waiting.length > 0 ? undefined : (
+          <View style={styles.center}>
+            <Text style={styles.sub}>
+              {needle
+                ? `Nothing matching "${needle}".`
+                : "No bars yet. Run the producer and the Spark job."}
+            </Text>
+          </View>
+        )
       }
     />
   );
@@ -122,4 +212,21 @@ const styles = StyleSheet.create({
   change: { fontSize: 13, fontVariant: ["tabular-nums"] },
   sep: { height: StyleSheet.hairlineWidth, backgroundColor: C.line, marginLeft: 20 },
   center: { paddingTop: 60, alignItems: "center" },
+  search: { paddingHorizontal: 16, paddingTop: 10, paddingBottom: 4, gap: 8 },
+  input: {
+    backgroundColor: C.card, borderRadius: 10, paddingHorizontal: 13, paddingVertical: 10,
+    color: C.text, fontSize: 14,
+    borderWidth: StyleSheet.hairlineWidth, borderColor: C.line,
+  },
+  addButton: {
+    backgroundColor: C.text, borderRadius: 10, paddingVertical: 11, alignItems: "center",
+  },
+  addText: { color: C.bg, fontSize: 13, fontWeight: "600" },
+  addError: { color: C.down, fontSize: 12, lineHeight: 17 },
+  waitRow: {
+    flexDirection: "row", alignItems: "center", gap: 10,
+    paddingVertical: 9, paddingHorizontal: 4,
+  },
+  waitSymbol: { color: C.text, fontSize: 14, fontWeight: "500" },
+  waitStatus: { flex: 1, fontSize: 11.5, lineHeight: 16 },
 });

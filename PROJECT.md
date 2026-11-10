@@ -264,6 +264,22 @@ The developer is an experienced Android / React Native engineer; data engineerin
 - The comparison series palette avoids pairing the usual up-green with a down-red, since
   the colours here identify stocks rather than direction and have to stay distinguishable
   for common red/green colour-vision deficiencies.
+- The watchlist lives in the `symbols` table, not `config/watchlist.yaml`. The YAML is kept
+  as a **seed**: `common/symbols.seed_from_yaml()` inserts anything missing on first use,
+  so a fresh database still comes up with the original fifteen.
+- `history_status` splits the consumers. The producer asks for `ready_only=True`, because a
+  symbol added a moment ago has no Parquet file and replaying it would only print
+  "no history" every pass. The news fetcher takes every enabled symbol immediately, since
+  headlines need no price history.
+- `failed` symbols are excluded from both by default but still returned by `/symbols`. A
+  pending symbol deserves optimism; a failed one is usually a ticker that does not exist,
+  and leaving it in costs a Google News query every fifteen minutes forever.
+- `POST /symbols` creates the row as `pending` and downloads history in a background task.
+  Yahoo can take several seconds and a request that blocks on it looks broken; the client
+  polls `/symbols` and watches the status turn `ready` or `failed`.
+- There is **no delete endpoint**. Removing a symbol means deciding what happens to its
+  bars, alerts, forecasts and headlines, and that is a bigger question than adding one.
+  `NOTAREALCO`, used to test the failure path, was removed with SQL.
 - Keep every component in its simplest working form first; cut nice-to-haves before evaluation.
 
 ## Measured: what the off-topic headlines were doing to sentiment
@@ -315,7 +331,29 @@ Consequences for Day 8: the outlook label must not present the forecast as more 
 is, and the app should show it with its measured accuracy beside it rather than as a bare
 UP/DOWN. Adding sentiment as a feature is the obvious next experiment if time allows.
 
+## Hazard: one Kafka topic carries both bar intervals
+`ticks` holds 1-minute and 5-minute messages, distinguished only by their spacing. The
+message contract has no interval field, so a Spark job reading the topic cannot tell them
+apart and will aggregate whatever it finds into its own window width.
+
+On 10 Nov the 1-minute job resumed from an old checkpoint while 65,807 5-minute messages
+were still in the topic, and consumed them. Nothing was corrupted — but only because every
+5-minute message had an event time at or before that job's stored watermark (16 Oct 09:45),
+so append mode discarded them all as late data. Verified afterwards: no 1-minute row exists
+before 8 Oct, and no new 1-minute row has 5-minute spacing.
+
+That is luck from data ordering, not a safeguard. Had the 5-minute replay carried data
+newer than the 1-minute watermark, it would have been aggregated into 1-minute windows and
+the corruption would have been silent. Before the live run, either give each interval its
+own topic or add an `interval` field to the message contract and filter on it.
+
 ## Known gaps
+- The evaluation figures recorded above (873 alerts, 1,654 candidates, the sentiment and
+  forecast tables) are for the **original fifteen symbols** as of 9 Nov 2026. WIPRO was
+  added on 10 Nov to exercise the dynamic watchlist and contributes 64 further alerts, so
+  live counts read 937. Re-measure before quoting, or state the dataset.
+- The producer reads the watchlist once at startup, so a newly added symbol is picked up on
+  its next restart rather than immediately.
 - Remote push is not built. Local notifications cover the in-app case (see above); what is
   missing is delivery while the app is closed, which needs a Firebase project,
   `google-services.json`, a device-token table and the API sending to Expo's push service.

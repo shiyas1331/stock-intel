@@ -23,7 +23,8 @@ from urllib.parse import quote_plus
 
 import feedparser
 
-from common.config import KAFKA_BOOTSTRAP, NEWS_TOPIC, PG_DSN, load_general_feeds, load_watchlist
+from common.config import KAFKA_BOOTSTRAP, NEWS_TOPIC, PG_DSN, load_general_feeds
+from common.symbols import load_symbols, seed_from_yaml
 from common.kafka_io import JsonProducer
 from common.newsmatch import SymbolMatcher
 
@@ -184,7 +185,10 @@ def main():
                     help="keep every Google result, as before the filter existed")
     args = ap.parse_args()
 
-    stocks = load_watchlist()
+    seed_from_yaml()
+    # No ready_only: headlines need no price history, so a newly added symbol starts
+    # collecting news straight away.
+    stocks = load_symbols()
     matcher = SymbolMatcher(stocks)
 
     if args.audit:

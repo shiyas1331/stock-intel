@@ -1,5 +1,24 @@
 -- Runs automatically the first time the postgres container starts.
 
+-- The watchlist. config/watchlist.yaml is the seed, not the source of truth: symbols can
+-- be added at runtime, and a symbol added through the API has no Parquet history until
+-- the download finishes, which is what history_status tracks. The producer only replays
+-- symbols marked ready; the news fetcher takes them as soon as they exist, since
+-- headlines need no history.
+CREATE TABLE IF NOT EXISTS symbols (
+    symbol          TEXT PRIMARY KEY,
+    yahoo           TEXT        NOT NULL,
+    name            TEXT        NOT NULL,
+    aliases         TEXT[]      NOT NULL DEFAULT '{}',
+    exclude         TEXT[]      NOT NULL DEFAULT '{}',
+    enabled         BOOLEAN     NOT NULL DEFAULT TRUE,
+    history_status  TEXT        NOT NULL DEFAULT 'pending'
+                    CHECK (history_status IN ('pending','ready','failed')),
+    history_error   TEXT,
+    history_at      TIMESTAMPTZ,
+    added_at        TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 -- Aggregated bars written by the Spark job (Day 3). Latency columns support evaluation.
 CREATE TABLE IF NOT EXISTS price_bars (
     symbol          TEXT        NOT NULL,

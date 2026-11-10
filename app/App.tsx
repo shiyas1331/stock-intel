@@ -21,6 +21,7 @@ import {
   fetchNews,
   fetchOutlook,
   fetchSentiment,
+  fetchSymbols,
 } from "./src/api";
 import { Choice, FilterBar } from "./src/FilterBar";
 import { PRICE_SORTS, PriceSort } from "./src/sorting";
@@ -108,6 +109,7 @@ function Shell() {
   const sentiment = usePolling(fetchSentiment, []);
   const alertSummary = usePolling(fetchAlertSummary, []);
   const outlook = usePolling(fetchOutlook, EMPTY_OUTLOOK);
+  const symbols = usePolling(fetchSymbols, []);
 
   // Fed from the unfiltered alert poll, not the tab's filtered view: a notification
   // should not depend on which severity chip happens to be selected.
@@ -155,6 +157,7 @@ function Shell() {
     prices.refresh();
     sentiment.refresh();
     alertSummary.refresh();
+    symbols.refresh();
   };
 
   // Alerts and news are historical, so only the price poll says the pipeline is alive.
@@ -241,6 +244,7 @@ function Shell() {
                 sentiment={sentiment.data}
                 alerts={alertSummary.data}
                 sort={sort}
+                symbols={symbols.data}
                 onSelect={setSymbol}
                 onRefresh={refreshPrices}
               />
