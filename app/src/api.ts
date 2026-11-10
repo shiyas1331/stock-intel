@@ -103,6 +103,17 @@ export type OutlookResponse = {
   outlook: Outlook[];
 };
 
+export type Summary = {
+  symbol: string;
+  paragraphs: string[];
+  based_on: {
+    alerts: number;
+    headlines: number;
+    has_forecast: boolean;
+    latest_bar: string | null;
+  };
+};
+
 async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, { signal });
   if (!res.ok) {
@@ -159,6 +170,11 @@ export async function fetchNews(q: NewsQuery = {},
 export async function fetchAlertSummary(signal?: AbortSignal): Promise<AlertSummary[]> {
   const json = await getJson<{ symbols: AlertSummary[] }>("/alerts/summary", signal);
   return json.symbols;
+}
+
+export async function fetchSummary(symbol: string,
+                                   signal?: AbortSignal): Promise<Summary> {
+  return getJson<Summary>(`/summary/${encodeURIComponent(symbol)}`, signal);
 }
 
 export async function fetchOutlook(signal?: AbortSignal): Promise<OutlookResponse> {

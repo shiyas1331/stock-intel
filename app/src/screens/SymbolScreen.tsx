@@ -1,13 +1,30 @@
 import { useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 
-import { NewsItem, fetchAlerts, fetchNews, fetchOutlook, fetchSeries } from "../api";
+import {
+  NewsItem,
+  fetchAlerts,
+  fetchNews,
+  fetchOutlook,
+  fetchSeries,
+  fetchSummary,
+} from "../api";
 import { Chart } from "../Chart";
 import { Choice, FilterBar } from "../FilterBar";
 import { C, OUTLOOK_COLOR, SEVERITY_COLOR, dayAndClock, inr } from "../theme";
 import { usePolling } from "../usePolling";
 
 type Props = { symbol: string; onOpen: (item: NewsItem) => void };
+
+// The detail screen's lower half. The chart and outlook stay pinned above as the page's
+// identity; only the explanatory content below changes, which keeps the price in view
+// while the reader moves between the plain-English summary and the raw rows.
+type Section = "summary" | "alerts" | "news";
+const SECTIONS: Choice<Section>[] = [
+  { value: "summary", label: "Summary" },
+  { value: "alerts", label: "Alerts" },
+  { value: "news", label: "Headlines" },
+];
 
 // Bars to plot. 375 is one full NSE session (09:15-15:29), so "Day" really is a day.
 type Range = "60" | "120" | "375";
@@ -33,11 +50,13 @@ function Legend() {
 
 export function SymbolScreen({ symbol, onOpen }: Props) {
   const [range, setRange] = useState<Range>("120");
+  const [section, setSection] = useState<Section>("summary");
   const series = usePolling(
     (s) => fetchSeries(symbol, Number(range), s), [], [symbol, range]);
   // Enough to cover the longest range; the chart keeps only those inside its window.
   const alerts = usePolling((s) => fetchAlerts({ symbol, limit: 60 }, s), [], [symbol]);
   const news = usePolling((s) => fetchNews({ symbol, limit: 10 }, s), [], [symbol]);
+  const summary = usePolling((s) => fetchSummary(symbol, s), null, [symbol]);
   // /outlook returns all fifteen; picking one here avoids a second endpoint for a list
   // the app is already holding.
   const outlookAll = usePolling(fetchOutlook, {
@@ -100,25 +119,39 @@ export function SymbolScreen({ symbol, onOpen }: Props) {
       <Chart bars={bars} alerts={alerts.data} />
       <Legend />
 
-      <Text style={styles.heading}>Recent alerts</Text>
-      {alerts.data.length === 0 ? (
-        <Text style={styles.empty}>None for {symbol}.</Text>
-      ) : (
-        alerts.data.slice(0, 10).map((a) => (
-          <View key={`${a.ts}`} style={styles.alertRow}>
-            <View style={[styles.pill, { backgroundColor: SEVERITY_COLOR[a.severity] }]}>
-              <Text style={styles.pillText}>{a.severity}</Text>
-            </View>
-            <View style={styles.alertBody}>
-              <Text style={styles.alertReason}>{a.reason}</Text>
-              <Text style={styles.alertWhen}>{dayAndClock(a.ts)}</Text>
-            </View>
-          </View>
-        ))
-      )}
+      <FilterBar choices={SECTIONS} value={section} onChange={setSection} />
 
-      <Text style={styles.heading}>Headlines</Text>
-      {news.data.length === 0 ? (
+      {section === "summary" ? (
+        summary.data ? (
+          <View style={styles.summary}>
+            {summary.data.paragraphs.map((para, i) => (
+              <Text key={i} style={styles.summaryPara}>{para}</Text>
+            ))}
+            <Text style={styles.summarySource}>
+              Written from {summary.data.based_on.alerts} alerts and{" "}
+              {summary.data.based_on.headlines} headlines on record.
+            </Text>
+          </View>
+        ) : (
+          <Text style={styles.empty}>Building the summary…</Text>
+        )
+      ) : section === "alerts" ? (
+        alerts.data.length === 0 ? (
+          <Text style={styles.empty}>No alerts for {symbol}.</Text>
+        ) : (
+          alerts.data.slice(0, 10).map((a) => (
+            <View key={`${a.ts}`} style={styles.alertRow}>
+              <View style={[styles.pill, { backgroundColor: SEVERITY_COLOR[a.severity] }]}>
+                <Text style={styles.pillText}>{a.severity}</Text>
+              </View>
+              <View style={styles.alertBody}>
+                <Text style={styles.alertReason}>{a.reason}</Text>
+                <Text style={styles.alertWhen}>{dayAndClock(a.ts)}</Text>
+              </View>
+            </View>
+          ))
+        )
+      ) : news.data.length === 0 ? (
         <Text style={styles.empty}>No scored headlines for {symbol}.</Text>
       ) : (
         news.data.map((n, i) => (
@@ -173,7 +206,10 @@ const styles = StyleSheet.create({
     color: C.text, fontSize: 13, fontWeight: "600", marginTop: 22, marginBottom: 8,
     textTransform: "uppercase", letterSpacing: 0.6,
   },
-  empty: { color: C.dim, fontSize: 12 },
+  empty: { color: C.dim, fontSize: 12, paddingVertical: 10 },
+  summary: { gap: 11, paddingTop: 12 },
+  summaryPara: { color: C.text, fontSize: 13.5, lineHeight: 20 },
+  summarySource: { color: C.dim, fontSize: 11, fontStyle: "italic", marginTop: 2 },
   alertRow: { flexDirection: "row", gap: 10, paddingVertical: 7, alignItems: "flex-start" },
   pill: { paddingHorizontal: 6, paddingVertical: 2, borderRadius: 4, marginTop: 1 },
   pillText: { color: "#0E1116", fontSize: 9, fontWeight: "700" },

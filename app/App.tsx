@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   ActivityIndicator,
   BackHandler,
@@ -31,6 +31,10 @@ import { OutlookScreen } from "./src/screens/OutlookScreen";
 import { PricesScreen } from "./src/screens/PricesScreen";
 import { SymbolScreen } from "./src/screens/SymbolScreen";
 import { C, SEVERITY_COLOR, clock } from "./src/theme";
+import {
+  useAlertNotifications,
+  useNotificationNavigation,
+} from "./src/useAlertNotifications";
 import { usePolling } from "./src/usePolling";
 import { usePrices } from "./src/usePrices";
 
@@ -102,6 +106,19 @@ function Shell() {
   const sentiment = usePolling(fetchSentiment, []);
   const alertSummary = usePolling(fetchAlertSummary, []);
   const outlook = usePolling(fetchOutlook, EMPTY_OUTLOOK);
+
+  // Fed from the unfiltered alert poll, not the tab's filtered view: a notification
+  // should not depend on which severity chip happens to be selected.
+  const allAlerts = usePolling((s) => fetchAlerts({ limit: 60 }, s), []);
+  useAlertNotifications(allAlerts.data);
+
+  // Tapping an alert should land on that symbol, not the home screen. Closing any open
+  // article too, so the detail screen is actually what comes up.
+  const openSymbol = useCallback((symbol: string) => {
+    setArticle(null);
+    setSymbol(symbol);
+  }, []);
+  useNotificationNavigation(openSymbol);
 
   /**
    * Android's hardware back must unwind the same way the on-screen "‹ Back" does.

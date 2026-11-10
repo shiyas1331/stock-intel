@@ -221,6 +221,34 @@ The developer is an experienced Android / React Native engineer; data engineerin
   tab and the symbol card, including the words "not significantly better than always
   predicting DOWN". A bare Bullish/Bearish pill would claim more than the pipeline can
   support, and an examiner reading the evaluation chapter would notice the mismatch.
+- Alert notifications are **local, not server push**, and the report must say so. The app
+  polls `/alerts` anyway, so it already knows when a HIGH alert appears and posts the
+  notification itself — no Firebase project and no device-token registry. The user-visible
+  behaviour is identical, but nothing is delivered while the app is closed, which is
+  precisely what remote push would add. Objective 5's "alerts (push)" is therefore only
+  partly met.
+- Only HIGH alerts notify. 123 of the 873 alerts are HIGH; notifying on MEDIUM and LOW
+  would teach the user to swipe them away, which is worse than silence.
+- The notification watermark is seeded on first load **without** firing, so opening the app
+  does not post one notification per alert already in the table.
+- Notifications are posted with a bare `{ channelId }` trigger, which expo documents as
+  "deliver immediately" on that channel. `trigger: null` also delivers immediately but
+  drops the channel, and the post then lands on expo's fallback channel — which appears in
+  Android's notification settings as a generic entry rather than "Market alerts".
+- Tapping an alert notification opens that symbol's detail screen, via
+  `useLastNotificationResponse`. That hook is used rather than a response listener because
+  it also covers the cold-start case, where the tap is what launched the app and the
+  response arrives before React has mounted.
+- `/summary/{symbol}` is **template-generated, not written by a language model**. Every
+  sentence traces to a row, which is the property being graded; a model would write better
+  prose and could also state a figure no row supports. The vocabulary is deliberately not
+  the pipeline's — "volume +4.2σ" becomes "much busier than usual", because the reader it
+  is for does not know what a sigma is.
+- The summary's alert counts come from a dedicated COUNT query, never from the length of
+  the sampled list. The first version counted the rows it had fetched and so reported the
+  query's `LIMIT 20` as a fact about the market; AXISBANK has 68.
+- The summary carries no disclaimer of its own. `/outlook` holds the canonical wording and
+  the app renders it once per screen; having both put the same sentence on screen twice.
 - Keep every component in its simplest working form first; cut nice-to-haves before evaluation.
 
 ## Measured: what the off-topic headlines were doing to sentiment
@@ -273,7 +301,10 @@ is, and the app should show it with its measured accuracy beside it rather than 
 UP/DOWN. Adding sentiment as a feature is the obvious next experiment if time allows.
 
 ## Known gaps
-- Push notifications are not built yet; `alerts` rows exist and `notified_at` stays NULL.
+- Remote push is not built. Local notifications cover the in-app case (see above); what is
+  missing is delivery while the app is closed, which needs a Firebase project,
+  `google-services.json`, a device-token table and the API sending to Expo's push service.
+  `alerts.notified_at` stays NULL either way — nothing writes it yet.
 - SUNPHARMA has no on-topic headlines at all in the stored set, and ITC and LT only a
   handful, so their sentiment series are too thin to correlate yet. More fetching days,
   not a code change, is what that needs.
