@@ -34,6 +34,22 @@ Days 1–4 below cover the pipeline and the first screen; Days 5–8 cover the t
 Measured results — and the places where a result is weaker than it looks — are in
 `PROJECT.md`.
 
+## What it looks like
+
+| Watchlist | Stock detail | Plain-English summary | Outlook |
+|---|---|---|---|
+| ![Watchlist](docs/screenshots/prices.png) | ![Stock detail](docs/screenshots/detail.png) | ![Summary](docs/screenshots/summary.png) | ![Outlook](docs/screenshots/outlook.png) |
+| Sparkline, change %, and an alert-count badge per symbol. Search adds a stock to the watchlist. | Price, outlook, and a ranged SMA chart with anomaly markers on the bars that raised alerts. | The detail page assembled into prose server-side — including how much the forecast is worth. | Forecast and sentiment combined into one label, under the model's measured accuracy. |
+
+| Compare | Alerts | Headlines | Dark |
+|---|---|---|---|
+| ![Compare](docs/screenshots/compare.png) | ![Alerts](docs/screenshots/alerts.png) | ![Headlines](docs/screenshots/news.png) | ![Dark theme](docs/screenshots/dark.png) |
+| 2–4 stocks rebased to 100, so a ₹262 stock and a ₹11,000 one sit on one axis. | Every anomaly with its severity and the reason it was flagged, in words. | Headlines with their FinBERT label, opening in an in-app reader. | Light, dark, or following the system. |
+
+Note the summary and outlook screens: both state the forecast's measured accuracy next to
+the forecast itself, and the outlook header says in words that the model is not
+significantly better than always predicting DOWN. That is deliberate — see Days 7–8.
+
 ## Setup (once)
 
 ```bash
