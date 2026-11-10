@@ -25,5 +25,8 @@ app/dist/
 app/web-build/
 *.tsbuildinfo
 
+# Long-running job logs (news fetcher, sentiment scorer)
+logs/
+
 # macOS
 .DS_Store
