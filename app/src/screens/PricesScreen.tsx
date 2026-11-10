@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
@@ -29,6 +29,8 @@ type Props = {
   alerts: AlertSummary[];
   sort: PriceSort;
   symbols: SymbolRow[];
+  /** The sort control, rendered under the search field rather than above it. */
+  filterBar?: ReactNode;
   onSelect: (symbol: string) => void;
   onRefresh: () => void;
 };
@@ -70,7 +72,7 @@ function SentimentDot({ polarity }: { polarity: number | undefined }) {
 }
 
 export function PricesScreen({
-  bars, sentiment, alerts, sort, symbols, onSelect, onRefresh,
+  bars, sentiment, alerts, sort, symbols, filterBar, onSelect, onRefresh,
 }: Props) {
   const C = useTheme();
   const styles = useMemo(() => makeStyles(C), [C]);
@@ -168,6 +170,8 @@ export function PricesScreen({
         />
         {addError ? <Text style={styles.addError}>{addError}</Text> : null}
       </View>
+
+      {filterBar}
 
       <FlatList
         data={ordered}
@@ -301,7 +305,7 @@ const makeStyles = (C: Palette) => StyleSheet.create({
     // Asymmetric on purpose: the chart sits close to the price it describes and leaves
     // the gap on the symbol's side, so the two read as one pairing rather than three
     // evenly spaced columns.
-    marginLeft: 30, marginRight: 6,
+    marginLeft: 46, marginRight: 2,
     borderWidth: StyleSheet.hairlineWidth, borderColor: C.line,
   },
   badge: {

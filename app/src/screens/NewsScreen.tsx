@@ -1,5 +1,6 @@
 import { ListFooter } from "../ListFooter";
-import { useMemo } from "react";
+import { SkeletonList } from "../Skeleton";
+import { ReactNode, useMemo } from "react";
 import {
   FlatList,
   Pressable,
@@ -17,6 +18,8 @@ type Props = {
   onRefresh: () => void;
   onEndReached: () => void;
   loadingMore: boolean;
+  loading: boolean;
+  header?: ReactNode;
   total: number;
   onOpen: (item: NewsItem) => void;
   showSymbol?: boolean;
@@ -37,13 +40,18 @@ function labelTone(C: Palette, label: string | null): string {
 }
 
 export function NewsScreen({
-  news, onRefresh, onOpen, onEndReached, loadingMore, total, showSymbol = true,
+  news, onRefresh, onOpen, onEndReached, loadingMore, loading, total, header, showSymbol = true,
 }: Props) {
   const shownCount = news.length;
   const C = useTheme();
   const styles = useMemo(() => makeStyles(C), [C]);
 
   return (
+    <View style={styles.screen}>
+      {header}
+      {loading && news.length === 0 ? (
+        <SkeletonList rows={6} variant="news" />
+      ) : (
     <FlatList
       data={news}
       keyExtractor={(n, i) => `${n.symbol}-${i}-${n.url.slice(-24)}`}
@@ -91,11 +99,14 @@ export function NewsScreen({
           </Text>
         </View>
       }
-    />
+        />
+      )}
+    </View>
   );
 }
 
 const makeStyles = (C: Palette) => StyleSheet.create({
+  screen: { flex: 1 },
   list: { paddingVertical: 4 },
   row: { paddingHorizontal: 20, paddingVertical: 13, gap: 6 },
   rowPressed: { backgroundColor: C.card },

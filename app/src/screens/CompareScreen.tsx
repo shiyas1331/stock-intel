@@ -3,6 +3,7 @@ import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "r
 
 import { Bar, CompareEntry, fetchCompare } from "../api";
 import { CompareChart } from "../CompareChart";
+import { SkeletonCompare } from "../Skeleton";
 import { Palette, SERIES_COLORS, inr, outlookColor, useTheme } from "../theme";
 import { usePolling } from "../usePolling";
 
@@ -90,7 +91,7 @@ export function CompareScreen({ bars, onSelect }: Props) {
       </View>
 
       {data.length === 0 ? (
-        <Text style={styles.empty}>Loading…</Text>
+        <SkeletonCompare />
       ) : (
         <>
           <CompareChart data={data} />

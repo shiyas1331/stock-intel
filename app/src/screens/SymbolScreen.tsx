@@ -10,6 +10,7 @@ import {
   fetchSummary,
 } from "../api";
 import { Chart } from "../Chart";
+import { SkeletonDetail } from "../Skeleton";
 import { Choice, FilterBar } from "../FilterBar";
 import { Palette, dayAndClock, inr, outlookColor, severityColor, useTheme } from "../theme";
 import { usePolling } from "../usePolling";
@@ -79,7 +80,13 @@ export function SymbolScreen({ symbol, onOpen }: Props) {
   const model = outlookAll.data.model;
 
   const bars = series.data;
+  // Nothing at all yet: show the page's own shape rather than an empty scroll view.
+  const booting = series.loading && bars.length === 0;
   const last = bars.length ? bars[bars.length - 1] : null;
+
+  if (booting) {
+    return <SkeletonDetail />;
+  }
 
   return (
     <ScrollView

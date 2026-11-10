@@ -1,5 +1,6 @@
 import { ListFooter } from "../ListFooter";
-import { useMemo } from "react";
+import { SkeletonList } from "../Skeleton";
+import { ReactNode, useMemo } from "react";
 import {
   FlatList,
   Pressable,
@@ -18,17 +19,24 @@ type Props = {
   onRefresh: () => void;
   onEndReached: () => void;
   loadingMore: boolean;
+  loading: boolean;
+  header?: ReactNode;
   total: number;
 };
 
 export function AlertsScreen({
-  alerts, onSelect, onRefresh, onEndReached, loadingMore, total,
+  alerts, onSelect, onRefresh, onEndReached, loadingMore, loading, total, header,
 }: Props) {
   const shownCount = alerts.length;
   const C = useTheme();
   const styles = useMemo(() => makeStyles(C), [C]);
 
   return (
+    <View style={styles.screen}>
+      {header}
+      {loading && alerts.length === 0 ? (
+        <SkeletonList rows={6} variant="alert" />
+      ) : (
     <FlatList
       data={alerts}
       keyExtractor={(a) => `${a.symbol}-${a.ts}`}
@@ -72,11 +80,14 @@ export function AlertsScreen({
           </Text>
         </View>
       }
-    />
+        />
+      )}
+    </View>
   );
 }
 
 const makeStyles = (C: Palette) => StyleSheet.create({
+  screen: { flex: 1 },
   list: { paddingVertical: 4 },
   row: { paddingHorizontal: 20, paddingVertical: 13, gap: 7 },
   rowPressed: { backgroundColor: C.card },

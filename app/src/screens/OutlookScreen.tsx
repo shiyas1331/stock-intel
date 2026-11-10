@@ -1,3 +1,4 @@
+import { SkeletonList } from "../Skeleton";
 import { useMemo } from "react";
 import { FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from "react-native";
 
@@ -24,6 +25,10 @@ type Props = {
 export function OutlookScreen({ outlook, model, disclaimer, onSelect, onRefresh }: Props) {
   const C = useTheme();
   const styles = useMemo(() => makeStyles(C), [C]);
+
+  if (outlook.length === 0) {
+    return <SkeletonList rows={6} variant="outlook" />;
+  }
 
   return (
     <FlatList

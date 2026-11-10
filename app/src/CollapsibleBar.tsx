@@ -1,6 +1,7 @@
 import { ReactNode, useMemo } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
+import { Chevron } from "./Chevron";
 import { Collapsible } from "./Collapsible";
 import { Palette, useTheme } from "./theme";
 
@@ -33,9 +34,7 @@ export function CollapsibleBar({ label, value, open, onToggle, children }: {
       >
         <Text style={styles.label}>{label}</Text>
         <Text style={styles.value} numberOfLines={1}>{value}</Text>
-        {/* A caret rather than an icon font: one glyph, no dependency, and it rotates
-            with the state so the direction always matches what tapping will do. */}
-        <Text style={[styles.caret, open && styles.caretOpen]}>⌄</Text>
+        <Chevron open={open} color={C.dim} />
       </Pressable>
       <Collapsible open={open}>{children}</Collapsible>
     </View>
@@ -53,9 +52,4 @@ const makeStyles = (C: Palette) => StyleSheet.create({
     color: C.dim, fontSize: 11, textTransform: "uppercase", letterSpacing: 0.6,
   },
   value: { color: C.text, fontSize: 13, fontWeight: "600", flex: 1 },
-  caret: {
-    color: C.dim, fontSize: 18, lineHeight: 20, marginTop: -4,
-    transform: [{ rotate: "0deg" }],
-  },
-  caretOpen: { transform: [{ rotate: "180deg" }], marginTop: 2 },
 });

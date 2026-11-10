@@ -49,6 +49,8 @@ import {
 import { Choice, FilterBar } from "./src/FilterBar";
 import { PRICE_SORTS, PriceSort } from "./src/sorting";
 import { CollapsibleBar } from "./src/CollapsibleBar";
+import { StaggeredRow } from "./src/StaggeredRow";
+import { SearchField } from "./src/SearchField";
 import { SkeletonList } from "./src/Skeleton";
 import { AlertsScreen } from "./src/screens/AlertsScreen";
 import { CompareScreen } from "./src/screens/CompareScreen";
@@ -186,6 +188,7 @@ function Shell() {
   // away with the current choice still on screen.
   const [tabsOpen, setTabsOpen] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [listSearch, setListSearch] = useState("");
   // A selected symbol overlays the tabs rather than replacing them. One piece of state is
   // enough for this depth; a navigation library would be more moving parts than screens.
   const [symbol, setSymbol] = useState<string | null>(null);
@@ -199,16 +202,38 @@ function Shell() {
   const prices = usePrices();
   // The filters are in `deps`, so changing a chip refetches at once rather than waiting
   // out the poll interval.
+  const symbols = usePolling(fetchSymbols, []);
+
+  /**
+   * The typed text resolved to one symbol, or undefined.
+   *
+   * The endpoints filter on an exact symbol, and a free-text box cannot supply one: typing
+   * "TA" would match nothing and the list would simply empty. Resolving against the known
+   * watchlist means a prefix narrows the list as soon as it is unambiguous, and does
+   * nothing until then — which is what a reader expects from a search box.
+   */
+  const searchedSymbol = useMemo(() => {
+    const needle = listSearch.trim().toUpperCase();
+    if (needle.length < 2) return undefined;
+    const hits = symbols.data
+      .map((s) => s.symbol)
+      .filter((s) => s.startsWith(needle));
+    return hits.length === 1 ? hits[0] : undefined;
+  }, [listSearch, symbols.data]);
+
   const alerts = usePagedList<Alert>(
-    (cursor, s) => fetchAlertsPage({ severity: severity ?? undefined }, cursor, s),
-    [severity]);
+    (cursor, s) => fetchAlertsPage(
+      { severity: severity ?? undefined, symbol: searchedSymbol }, cursor, s),
+    [severity, searchedSymbol]);
   const news = usePagedList<NewsItem>(
-    (cursor, s) => fetchNewsPage({ label: label ?? undefined }, cursor, s),
-    [label]);
+    (cursor, s) => fetchNewsPage(
+      { label: label ?? undefined, symbol: searchedSymbol }, cursor, s),
+    [label, searchedSymbol]);
   const sentiment = usePolling(fetchSentiment, []);
   const alertSummary = usePolling(fetchAlertSummary, []);
   const outlook = usePolling(fetchOutlook, EMPTY_OUTLOOK);
-  const symbols = usePolling(fetchSymbols, []);
+
+
 
   // Fed from the unfiltered alert poll, not the tab's filtered view: a notification
   // should not depend on which severity chip happens to be selected.
@@ -323,7 +348,7 @@ function Shell() {
             open={tabsOpen}
             onToggle={() => setTabsOpen((v) => !v)}
           >
-            <View style={styles.tabs}>
+            <StaggeredRow open={tabsOpen} style={styles.tabs}>
               {TABS.map((t) => (
                 <Pressable
                   key={t.key}
@@ -336,20 +361,28 @@ function Shell() {
                   </Text>
                 </Pressable>
               ))}
-            </View>
+            </StaggeredRow>
           </CollapsibleBar>
 
           {tab === "prices" ? (
             <>
-              <CollapsibleBar
-                label="Sort"
-                value={PRICE_SORTS.find((c) => c.value === sort)?.label ?? ""}
-                open={filtersOpen}
-                onToggle={() => setFiltersOpen((v) => !v)}
-              >
-                <FilterBar choices={PRICE_SORTS} value={sort} onChange={setSort} />
-              </CollapsibleBar>
               <PricesScreen
+                // Rendered by the screen so it sits *below* the search field: looking
+                // something up is the commoner action, and it should be the first thing
+                // under the heading rather than buried beneath a sort control.
+                filterBar={
+                  <CollapsibleBar
+                    label="Sort"
+                    value={PRICE_SORTS.find((c) => c.value === sort)?.label ?? ""}
+                    open={filtersOpen}
+                    onToggle={() => setFiltersOpen((v) => !v)}
+                  >
+                    <FilterBar
+                      choices={PRICE_SORTS} value={sort} onChange={setSort}
+                      open={filtersOpen}
+                    />
+                  </CollapsibleBar>
+                }
                 bars={prices.bars}
                 sentiment={sentiment.data}
                 alerts={alertSummary.data}
@@ -370,47 +403,65 @@ function Shell() {
           ) : tab === "compare" ? (
             <CompareScreen bars={prices.bars} onSelect={setSymbol} />
           ) : tab === "alerts" ? (
-            <>
-              <CollapsibleBar
-                label="Severity"
-                value={severityChoices.find((c) => c.value === severity)?.label ?? "All"}
-                open={filtersOpen}
-                onToggle={() => setFiltersOpen((v) => !v)}
-              >
-                <FilterBar
-                  choices={severityChoices}
-                  value={severity}
-                  onChange={setSeverity}
-                />
-              </CollapsibleBar>
-              <AlertsScreen
-                alerts={alerts.items}
-                total={alerts.total}
-                loadingMore={alerts.loadingMore}
-                onEndReached={alerts.loadMore}
-                onSelect={setSymbol}
-                onRefresh={alerts.refresh}
-              />
-            </>
+            <AlertsScreen
+              alerts={alerts.items}
+              total={alerts.total}
+              loadingMore={alerts.loadingMore}
+              loading={alerts.loading}
+              onEndReached={alerts.loadMore}
+              onSelect={setSymbol}
+              onRefresh={alerts.refresh}
+              header={
+                <>
+                  <SearchField
+                    value={listSearch}
+                    onChange={setListSearch}
+                    placeholder="Filter by symbol"
+                  />
+                  <CollapsibleBar
+                    label="Severity"
+                    value={severityChoices.find((c) => c.value === severity)?.label ?? "All"}
+                    open={filtersOpen}
+                    onToggle={() => setFiltersOpen((v) => !v)}
+                  >
+                    <FilterBar
+                      choices={severityChoices} value={severity} onChange={setSeverity}
+                      open={filtersOpen}
+                    />
+                  </CollapsibleBar>
+                </>
+              }
+            />
           ) : (
-            <>
-              <CollapsibleBar
-                label="Sentiment"
-                value={labelChoices.find((c) => c.value === label)?.label ?? "All"}
-                open={filtersOpen}
-                onToggle={() => setFiltersOpen((v) => !v)}
-              >
-                <FilterBar choices={labelChoices} value={label} onChange={setLabel} />
-              </CollapsibleBar>
-              <NewsScreen
-                news={news.items}
-                total={news.total}
-                loadingMore={news.loadingMore}
-                onEndReached={news.loadMore}
-                onRefresh={news.refresh}
-                onOpen={setArticle}
-              />
-            </>
+            <NewsScreen
+              news={news.items}
+              total={news.total}
+              loadingMore={news.loadingMore}
+              loading={news.loading}
+              onEndReached={news.loadMore}
+              onRefresh={news.refresh}
+              onOpen={setArticle}
+              header={
+                <>
+                  <SearchField
+                    value={listSearch}
+                    onChange={setListSearch}
+                    placeholder="Filter by symbol"
+                  />
+                  <CollapsibleBar
+                    label="Sentiment"
+                    value={labelChoices.find((c) => c.value === label)?.label ?? "All"}
+                    open={filtersOpen}
+                    onToggle={() => setFiltersOpen((v) => !v)}
+                  >
+                    <FilterBar
+                      choices={labelChoices} value={label} onChange={setLabel}
+                      open={filtersOpen}
+                    />
+                  </CollapsibleBar>
+                </>
+              }
+            />
           )}
         </>
       )}

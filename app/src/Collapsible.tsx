@@ -18,12 +18,20 @@ export function Collapsible({ open, children }: { open: boolean; children: React
   const anim = useRef(new Animated.Value(open ? 1 : 0)).current;
 
   useEffect(() => {
-    Animated.timing(anim, {
-      toValue: open ? 1 : 0,
-      duration: 220,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: false,
-    }).start();
+    // Opening and closing are not mirror images. On the way in the height leads and the
+    // children follow it down the page. On the way out the children have to leave first,
+    // so the height holds briefly and then takes longer than the stagger needs — closing
+    // in 220ms simply clipped the content away before any of it had animated, which read
+    // as the panel snapping shut.
+    Animated.sequence([
+      Animated.delay(open ? 0 : 90),
+      Animated.timing(anim, {
+        toValue: open ? 1 : 0,
+        duration: open ? 240 : 260,
+        easing: open ? Easing.out(Easing.cubic) : Easing.in(Easing.cubic),
+        useNativeDriver: false,
+      }),
+    ]).start();
   }, [open, anim]);
 
   // Before the first measurement, render at natural height so nothing is ever invisible

@@ -1,3 +1,4 @@
+import { StaggeredRow } from "./StaggeredRow";
 import { useMemo } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
@@ -9,6 +10,8 @@ type Props<T> = {
   choices: Choice<T>[];
   value: T;
   onChange: (value: T) => void;
+  /** When present, the chips animate in and out with the containing section. */
+  open?: boolean;
 };
 
 /**
@@ -22,12 +25,14 @@ type Props<T> = {
  * `tint` lets a chip carry the colour it selects (red for HIGH, green for positive) so the
  * row is scannable without reading it.
  */
-export function FilterBar<T extends string | null>({ choices, value, onChange }: Props<T>) {
+export function FilterBar<T extends string | null>({
+  choices, value, onChange, open,
+}: Props<T>) {
   const C = useTheme();
   const styles = useMemo(() => makeStyles(C), [C]);
 
   return (
-    <View style={styles.bar}>
+    <StaggeredRow open={open ?? true} style={styles.bar}>
       {choices.map((c) => {
         const active = c.value === value;
         const tint = c.tint ?? C.text;
@@ -41,7 +46,7 @@ export function FilterBar<T extends string | null>({ choices, value, onChange }:
           </Pressable>
         );
       })}
-    </View>
+    </StaggeredRow>
   );
 }
 
