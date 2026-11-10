@@ -1,9 +1,9 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
 
 import { Bar, CompareEntry, fetchCompare } from "../api";
 import { CompareChart } from "../CompareChart";
-import { C, OUTLOOK_COLOR, SERIES_COLORS, inr } from "../theme";
+import { Palette, SERIES_COLORS, inr, outlookColor, useTheme } from "../theme";
 import { usePolling } from "../usePolling";
 
 type Props = { bars: Bar[]; onSelect: (symbol: string) => void };
@@ -34,6 +34,9 @@ const ROWS: { key: string; label: string; of: (e: CompareEntry) => string }[] = 
 ];
 
 export function CompareScreen({ bars, onSelect }: Props) {
+  const C = useTheme();
+  const styles = useMemo(() => makeStyles(C), [C]);
+
   const symbols = bars.map((b) => b.symbol).sort();
   const [picked, setPicked] = useState<string[]>(symbols.slice(0, 2));
 
@@ -123,7 +126,7 @@ export function CompareScreen({ bars, onSelect }: Props) {
                 {data.map((e) => {
                   const value = row.of(e);
                   const tone =
-                    row.key === "outlook" ? OUTLOOK_COLOR[value] ?? C.text
+                    row.key === "outlook" ? outlookColor(C, value) ?? C.text
                       : row.key === "window" && e.window_change_pct != null
                         ? e.window_change_pct >= 0 ? C.up : C.down
                         : C.text;
@@ -142,7 +145,7 @@ export function CompareScreen({ bars, onSelect }: Props) {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (C: Palette) => StyleSheet.create({
   body: { padding: 16, paddingBottom: 32, gap: 12 },
   hint: { color: C.dim, fontSize: 11.5, lineHeight: 16 },
   picker: { flexDirection: "row", flexWrap: "wrap", gap: 6 },

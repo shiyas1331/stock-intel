@@ -21,7 +21,7 @@ import {
 } from "../api";
 import { Sparkline } from "../Sparkline";
 import { PriceSort, sortBars } from "../sorting";
-import { C, SEVERITY_COLOR, inr } from "../theme";
+import { Palette, inr, severityColor, useTheme } from "../theme";
 
 type Props = {
   bars: Bar[];
@@ -44,10 +44,13 @@ type Waiting = { symbol: string; name: string; status: SymbolRow["status"]; erro
  * the phone holds 60 of 873, so counting locally would understate most symbols.
  */
 function AlertBadge({ summary }: { summary: AlertSummary | undefined }) {
+  const C = useTheme();
+  const styles = useMemo(() => makeStyles(C), [C]);
+
   if (!summary || summary.total === 0) return null;
   const tone = summary.high > 0
-    ? SEVERITY_COLOR.HIGH
-    : summary.medium > 0 ? SEVERITY_COLOR.MEDIUM : SEVERITY_COLOR.LOW;
+    ? C.high
+    : summary.medium > 0 ? C.medium : C.low;
   return (
     <View style={[styles.badge, { borderColor: tone }]}>
       <Text style={[styles.badgeText, { color: tone }]}>{summary.total}</Text>
@@ -57,6 +60,9 @@ function AlertBadge({ summary }: { summary: AlertSummary | undefined }) {
 
 /** A small coloured dot carrying the symbol's average news polarity. */
 function SentimentDot({ polarity }: { polarity: number | undefined }) {
+  const C = useTheme();
+  const styles = useMemo(() => makeStyles(C), [C]);
+
   if (polarity == null) return null;
   // Below |0.15| FinBERT is mostly saying "neutral", so a strong colour would overstate it.
   const tone = polarity > 0.15 ? C.up : polarity < -0.15 ? C.down : C.low;
@@ -66,6 +72,9 @@ function SentimentDot({ polarity }: { polarity: number | undefined }) {
 export function PricesScreen({
   bars, sentiment, alerts, sort, symbols, onSelect, onRefresh,
 }: Props) {
+  const C = useTheme();
+  const styles = useMemo(() => makeStyles(C), [C]);
+
   const [query, setQuery] = useState("");
   const [adding, setAdding] = useState<string | null>(null);
   const [addError, setAddError] = useState<string | null>(null);
@@ -270,7 +279,7 @@ export function PricesScreen({
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (C: Palette) => StyleSheet.create({
   list: { paddingVertical: 4 },
   row: {
     flexDirection: "row", justifyContent: "space-between", alignItems: "center",

@@ -1,5 +1,29 @@
-/** Shared palette. Lived in App.tsx while there was one screen; four screens need it. */
-export const C = {
+import { createContext, useContext } from "react";
+
+/**
+ * Two palettes with identical keys, so every component reads the same names and a screen
+ * cannot be written for one theme only.
+ *
+ * The light values are not the dark ones inverted. Green and red both need more weight on
+ * a pale background to reach the same contrast, and `dim` has to darken rather than
+ * lighten — a literal inversion produces text that technically differs from the
+ * background and is still unreadable.
+ */
+export type Palette = {
+  bg: string;
+  card: string;
+  line: string;
+  text: string;
+  dim: string;
+  up: string;
+  down: string;
+  warn: string;
+  high: string;
+  medium: string;
+  low: string;
+};
+
+export const DARK: Palette = {
   bg: "#0E1116",
   card: "#171C23",
   line: "#242B35",
@@ -13,22 +37,49 @@ export const C = {
   low: "#6E7A89",
 };
 
-/** Up to four comparison series. Chosen to stay apart on a dark background and to remain
- * distinguishable for the common red/green colour-vision deficiencies, which rules out
- * pairing the usual up-green with a down-red here. */
-export const SERIES_COLORS = ["#3FBF86", "#D9A441", "#5AA9E6", "#B57BE0"];
-
-export const OUTLOOK_COLOR: Record<string, string> = {
-  Bullish: C.up,
-  Bearish: C.down,
-  Neutral: C.dim,
+export const LIGHT: Palette = {
+  bg: "#F6F7F9",
+  card: "#FFFFFF",
+  line: "#E1E5EA",
+  text: "#10151B",
+  dim: "#5F6B7A",
+  up: "#0E8C5F",
+  down: "#C8402F",
+  warn: "#9A6B0E",
+  high: "#C8402F",
+  medium: "#9A6B0E",
+  low: "#8A95A3",
 };
 
-export const SEVERITY_COLOR: Record<string, string> = {
-  HIGH: C.high,
-  MEDIUM: C.medium,
-  LOW: C.low,
-};
+/** "system" follows the OS, which is also what makes the choice survive a restart. */
+export type ThemeMode = "system" | "light" | "dark";
+
+export const ThemeContext = createContext<Palette>(DARK);
+export const ThemeModeContext = createContext<{
+  mode: ThemeMode;
+  setMode: (mode: ThemeMode) => void;
+  isDark: boolean;
+}>({ mode: "system", setMode: () => undefined, isDark: true });
+
+export function useTheme(): Palette {
+  return useContext(ThemeContext);
+}
+
+export function useThemeMode() {
+  return useContext(ThemeModeContext);
+}
+
+export function severityColor(C: Palette, severity: string): string {
+  return { HIGH: C.high, MEDIUM: C.medium, LOW: C.low }[severity] ?? C.dim;
+}
+
+export function outlookColor(C: Palette, label: string): string {
+  return { Bullish: C.up, Bearish: C.down, Neutral: C.dim }[label] ?? C.dim;
+}
+
+/** Comparison series. Fixed across themes: these identify stocks, not direction, and
+ *  recolouring them per theme would make two screenshots disagree about which is which. */
+export const SERIES_COLORS = ["#2E9E6B", "#C08A1E", "#3C84C4", "#9557C0"];
 
 export const inr = new Intl.NumberFormat("en-IN", {
   minimumFractionDigits: 2,

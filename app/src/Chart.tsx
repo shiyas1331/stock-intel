@@ -3,7 +3,7 @@ import { View } from "react-native";
 import Svg, { Circle, Line, Path, Text as SvgText } from "react-native-svg";
 
 import { Alert, Bar } from "./api";
-import { C, SEVERITY_COLOR, inr } from "./theme";
+import { Palette, inr, severityColor, useTheme } from "./theme";
 
 type Props = { bars: Bar[]; alerts?: Alert[]; height?: number };
 
@@ -29,6 +29,8 @@ function line(values: (number | null)[], xs: number[], scaleY: (v: number) => nu
  * add a dependency and its own styling to override.
  */
 export function Chart({ bars, alerts = [], height = 190 }: Props) {
+  const C = useTheme();
+
   const [w, setW] = useState(0);
   if (bars.length < 2) {
     return <View style={{ height }} onLayout={(e) => setW(e.nativeEvent.layout.width)} />;
@@ -89,7 +91,7 @@ export function Chart({ bars, alerts = [], height = 190 }: Props) {
             <Line
               key={`m${m.i}`}
               x1={xs[m.i]} y1={padY} x2={xs[m.i]} y2={padY + plotH}
-              stroke={SEVERITY_COLOR[m.severity]} strokeWidth={1} strokeOpacity={0.34}
+              stroke={severityColor(C, m.severity)} strokeWidth={1} strokeOpacity={0.34}
             />
           ))}
           <Path d={line(closes, xs, scaleY)} stroke={C.up} strokeWidth={1.8} fill="none" />
@@ -97,7 +99,7 @@ export function Chart({ bars, alerts = [], height = 190 }: Props) {
             <Circle
               key={`d${m.i}`}
               cx={xs[m.i]} cy={scaleY(closes[m.i])} r={3}
-              fill={SEVERITY_COLOR[m.severity]}
+              fill={severityColor(C, m.severity)}
             />
           ))}
         </Svg>

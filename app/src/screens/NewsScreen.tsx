@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import {
   FlatList,
   Pressable,
@@ -8,7 +9,7 @@ import {
 } from "react-native";
 
 import { NewsItem } from "../api";
-import { C, dayAndClock } from "../theme";
+import { Palette, dayAndClock, useTheme } from "../theme";
 
 type Props = {
   news: NewsItem[];
@@ -25,13 +26,16 @@ type Props = {
  * to anyone looking at it. The label is the model's actual verdict, so it decides the
  * colour; the signed number beside it already carries the strength.
  */
-function labelTone(label: string | null): string {
+function labelTone(C: Palette, label: string | null): string {
   if (label === "positive") return C.up;
   if (label === "negative") return C.down;
   return C.low;
 }
 
 export function NewsScreen({ news, onRefresh, onOpen, showSymbol = true }: Props) {
+  const C = useTheme();
+  const styles = useMemo(() => makeStyles(C), [C]);
+
   return (
     <FlatList
       data={news}
@@ -49,10 +53,10 @@ export function NewsScreen({ news, onRefresh, onOpen, showSymbol = true }: Props
           <View style={styles.head}>
             <View style={styles.headLeft}>
               <View
-                style={[styles.bar, { backgroundColor: labelTone(item.sentiment_label) }]}
+                style={[styles.bar, { backgroundColor: labelTone(C, item.sentiment_label) }]}
               />
               {showSymbol ? <Text style={styles.symbol}>{item.symbol}</Text> : null}
-              <Text style={[styles.label, { color: labelTone(item.sentiment_label) }]}>
+              <Text style={[styles.label, { color: labelTone(C, item.sentiment_label) }]}>
                 {item.sentiment_label ?? "unscored"}
                 {item.sentiment_score != null
                   ? ` ${item.sentiment_score >= 0 ? "+" : ""}${item.sentiment_score.toFixed(2)}`
@@ -77,7 +81,7 @@ export function NewsScreen({ news, onRefresh, onOpen, showSymbol = true }: Props
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (C: Palette) => StyleSheet.create({
   list: { paddingVertical: 4 },
   row: { paddingHorizontal: 20, paddingVertical: 13, gap: 6 },
   rowPressed: { backgroundColor: C.card },

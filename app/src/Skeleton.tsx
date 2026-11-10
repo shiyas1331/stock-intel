@@ -1,7 +1,7 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { Animated, Easing, StyleSheet, View } from "react-native";
 
-import { C } from "./theme";
+import { Palette, useTheme } from "./theme";
 
 /**
  * A placeholder block that breathes while data loads.
@@ -13,6 +13,9 @@ import { C } from "./theme";
 function Shimmer({ width, height, radius = 4 }: {
   width: number | `${number}%`; height: number; radius?: number;
 }) {
+  const C = useTheme();
+  const styles = useMemo(() => makeStyles(C), [C]);
+
   const pulse = useRef(new Animated.Value(0.35)).current;
 
   useEffect(() => {
@@ -46,6 +49,9 @@ function Shimmer({ width, height, radius = 4 }: {
 export function SkeletonList({ rows = 7, variant = "price" }: {
   rows?: number; variant?: "price" | "text";
 }) {
+  const C = useTheme();
+  const styles = useMemo(() => makeStyles(C), [C]);
+
   return (
     <View style={styles.wrap}>
       {Array.from({ length: rows }).map((_, i) => (
@@ -74,7 +80,7 @@ export function SkeletonList({ rows = 7, variant = "price" }: {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (C: Palette) => StyleSheet.create({
   wrap: { paddingTop: 6 },
   row: {
     flexDirection: "row", justifyContent: "space-between", alignItems: "center",

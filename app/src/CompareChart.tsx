@@ -2,7 +2,7 @@ import { useState } from "react";
 import { View } from "react-native";
 import Svg, { Line, Path, Text as SvgText } from "react-native-svg";
 
-import { C, SERIES_COLORS } from "./theme";
+import { Palette, SERIES_COLORS, useTheme } from "./theme";
 
 export type CompareSeries = {
   symbol: string;
@@ -24,6 +24,8 @@ type Props = { data: CompareSeries[]; height?: number };
  * alignment would quietly shift one series against another along the time axis.
  */
 export function CompareChart({ data, height = 210 }: Props) {
+  const C = useTheme();
+
   const [w, setW] = useState(0);
   const usable = data.filter((d) => d.series.length >= 2);
 

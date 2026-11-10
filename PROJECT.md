@@ -264,6 +264,23 @@ The developer is an experienced Android / React Native engineer; data engineerin
 - The comparison series palette avoids pairing the usual up-green with a down-red, since
   the colours here identify stocks rather than direction and have to stay distinguishable
   for common red/green colour-vision deficiencies.
+- The app has light and dark palettes with identical keys, picked by a context. Every
+  stylesheet is a function of the palette (`makeStyles(C)` + `useMemo`), because
+  `StyleSheet.create` runs once at import and would otherwise bake one theme in — that is
+  the whole reason a theme switch is a refactor rather than a setting.
+- The light palette is **not** the dark one inverted. Green and red both need more weight
+  on a pale background to reach the same contrast, and `dim` has to darken rather than
+  lighten; a literal inversion produces text that differs from the background and is still
+  unreadable.
+- The theme toggle cycles Auto / Light / Dark. Auto follows the OS and is the only setting
+  that survives a restart, since the OS is holding it; a manual choice lasts the session.
+  Persisting it would mean adding a storage module for one boolean.
+- Comparison series colours are fixed across themes: they identify stocks rather than
+  direction, and recolouring them per theme would make two screenshots disagree about
+  which line is which.
+- The detail and article screens are absolutely positioned, so they sit outside
+  `SafeAreaView`'s padding and need `useSafeAreaInsets()` applied directly — without it
+  the screen's header drew over the status-bar clock.
 - The watchlist lives in the `symbols` table, not `config/watchlist.yaml`. The YAML is kept
   as a **seed**: `common/symbols.seed_from_yaml()` inserts anything missing on first use,
   so a fresh database still comes up with the original fifteen.

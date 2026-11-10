@@ -1,7 +1,8 @@
+import { useMemo } from "react";
 import { FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from "react-native";
 
 import { ModelMeta, Outlook } from "../api";
-import { C, OUTLOOK_COLOR } from "../theme";
+import { Palette, outlookColor, useTheme } from "../theme";
 
 type Props = {
   outlook: Outlook[];
@@ -21,6 +22,9 @@ type Props = {
  * it, and the header states the measured accuracy rather than leaving it to be assumed.
  */
 export function OutlookScreen({ outlook, model, disclaimer, onSelect, onRefresh }: Props) {
+  const C = useTheme();
+  const styles = useMemo(() => makeStyles(C), [C]);
+
   return (
     <FlatList
       data={outlook}
@@ -44,7 +48,7 @@ export function OutlookScreen({ outlook, model, disclaimer, onSelect, onRefresh 
         </View>
       }
       renderItem={({ item }) => {
-        const tone = OUTLOOK_COLOR[item.label] ?? C.dim;
+        const tone = outlookColor(C, item.label);
         return (
           <Pressable
             onPress={() => onSelect(item.symbol)}
@@ -82,7 +86,7 @@ export function OutlookScreen({ outlook, model, disclaimer, onSelect, onRefresh 
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (C: Palette) => StyleSheet.create({
   list: { paddingBottom: 8 },
   note: {
     paddingHorizontal: 20, paddingVertical: 12, gap: 4,

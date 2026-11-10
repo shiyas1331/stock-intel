@@ -1,13 +1,34 @@
-import { useCallback, useEffect, useState } from "react";
+// null means "no filter", which is why the chip values are nullable. Built from the
+// palette inside the component, since the tints have to follow the theme.
+const SEVERITY_CHOICES: { value: Severity | null; label: string; tint?: keyof Palette }[] = [
+  { value: null, label: "All" },
+  { value: "HIGH", label: "High", tint: "high" },
+  { value: "MEDIUM", label: "Medium", tint: "medium" },
+  { value: "LOW", label: "Low", tint: "low" },
+];
+
+const LABEL_CHOICES: { value: SentimentLabel | null; label: string; tint?: keyof Palette }[] = [
+  { value: null, label: "All" },
+  { value: "positive", label: "Positive", tint: "up" },
+  { value: "negative", label: "Negative", tint: "down" },
+  { value: "neutral", label: "Neutral", tint: "low" },
+];
+
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   BackHandler,
+  useColorScheme,
   Pressable,
   StyleSheet,
   Text,
   View,
 } from "react-native";
 import { StatusBar } from "expo-status-bar";
-import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
+import {
+  SafeAreaProvider,
+  SafeAreaView,
+  useSafeAreaInsets,
+} from "react-native-safe-area-context";
 
 import {
   API_BASE,
@@ -32,7 +53,7 @@ import { NewsScreen } from "./src/screens/NewsScreen";
 import { OutlookScreen } from "./src/screens/OutlookScreen";
 import { PricesScreen } from "./src/screens/PricesScreen";
 import { SymbolScreen } from "./src/screens/SymbolScreen";
-import { C, SEVERITY_COLOR, clock } from "./src/theme";
+import { Palette, clock, severityColor, useTheme , DARK, LIGHT, ThemeContext, ThemeModeContext, ThemeMode, useThemeMode } from "./src/theme";
 import {
   useAlertNotifications,
   useNotificationNavigation,
@@ -58,20 +79,6 @@ const EMPTY_OUTLOOK: OutlookResponse = {
   outlook: [],
 };
 
-// null means "no filter", which is why the chip values are nullable.
-const SEVERITIES: Choice<Severity | null>[] = [
-  { value: null, label: "All" },
-  { value: "HIGH", label: "High", tint: SEVERITY_COLOR.HIGH },
-  { value: "MEDIUM", label: "Medium", tint: SEVERITY_COLOR.MEDIUM },
-  { value: "LOW", label: "Low", tint: SEVERITY_COLOR.LOW },
-];
-
-const LABELS: Choice<SentimentLabel | null>[] = [
-  { value: null, label: "All" },
-  { value: "positive", label: "Positive", tint: C.up },
-  { value: "negative", label: "Negative", tint: C.down },
-  { value: "neutral", label: "Neutral", tint: C.low },
-];
 
 /**
  * Android 15 forces edge-to-edge, so the system bars draw over the app and the insets have
@@ -80,10 +87,45 @@ const LABELS: Choice<SentimentLabel | null>[] = [
  * row behind the navigation bar.
  */
 export default function App() {
+  const [mode, setMode] = useState<ThemeMode>("system");
+  const system = useColorScheme();
+  // "system" is the default and the only setting that survives a restart, since it is the
+  // OS holding it. A manual choice lasts the session; persisting it would mean adding a
+  // storage module for one boolean.
+  const isDark = mode === "system" ? system !== "light" : mode === "dark";
+  const palette = isDark ? DARK : LIGHT;
+
   return (
-    <SafeAreaProvider>
-      <Shell />
-    </SafeAreaProvider>
+    <ThemeModeContext.Provider value={{ mode, setMode, isDark }}>
+      <ThemeContext.Provider value={palette}>
+        <SafeAreaProvider>
+          <Shell />
+        </SafeAreaProvider>
+      </ThemeContext.Provider>
+    </ThemeModeContext.Provider>
+  );
+}
+
+const MODE_ORDER: ThemeMode[] = ["system", "light", "dark"];
+const MODE_LABEL: Record<ThemeMode, string> = {
+  system: "Auto", light: "Light", dark: "Dark",
+};
+
+/** Cycles Auto -> Light -> Dark. Three states, so one control is enough for all of them. */
+function ThemeToggle() {
+  const C = useTheme();
+  const styles = useMemo(() => makeStyles(C), [C]);
+  const { mode, setMode } = useThemeMode();
+  return (
+    <Pressable
+      onPress={() => setMode(MODE_ORDER[(MODE_ORDER.indexOf(mode) + 1) % MODE_ORDER.length])}
+      hitSlop={10}
+      accessibilityRole="button"
+      accessibilityLabel={`Theme: ${MODE_LABEL[mode]}. Tap to change.`}
+      style={styles.themeButton}
+    >
+      <Text style={styles.themeText}>{MODE_LABEL[mode]}</Text>
+    </Pressable>
   );
 }
 
@@ -98,6 +140,9 @@ export default function App() {
 function ScreenHeader({ title, subtitle, onBack }: {
   title: string; subtitle?: string; onBack: () => void;
 }) {
+  const C = useTheme();
+  const styles = useMemo(() => makeStyles(C), [C]);
+
   return (
     <View style={styles.screenHeader}>
       <Pressable
@@ -118,6 +163,19 @@ function ScreenHeader({ title, subtitle, onBack }: {
 }
 
 function Shell() {
+  const C = useTheme();
+  const { isDark } = useThemeMode();
+  // The overlays are absolutely positioned, so they sit outside SafeAreaView's padding and
+  // would otherwise draw their header over the status-bar clock. They need the insets
+  // applied directly.
+  const insets = useSafeAreaInsets();
+  const styles = useMemo(() => makeStyles(C), [C]);
+
+  const severityChoices = useMemo<Choice<Severity | null>[]>(
+    () => SEVERITY_CHOICES.map((c) => ({ ...c, tint: c.tint ? C[c.tint] : undefined })), [C]);
+  const labelChoices = useMemo<Choice<SentimentLabel | null>[]>(
+    () => LABEL_CHOICES.map((c) => ({ ...c, tint: c.tint ? C[c.tint] : undefined })), [C]);
+
   const [tab, setTab] = useState<Tab>("prices");
   // A selected symbol overlays the tabs rather than replacing them. One piece of state is
   // enough for this depth; a navigation library would be more moving parts than screens.
@@ -214,10 +272,13 @@ function Shell() {
 
   return (
     <SafeAreaView style={styles.safe} edges={["top", "bottom"]}>
-      <StatusBar style="light" />
+      <StatusBar style={isDark ? "light" : "dark"} />
 
       <View style={styles.header}>
-        <Text style={styles.title}>Stock Intel</Text>
+        <View style={styles.headerRow}>
+          <Text style={styles.title}>Stock Intel</Text>
+          <ThemeToggle />
+        </View>
         <Text style={styles.headerSub}>
           {prices.updatedAt
             ? `Updated ${clock(prices.updatedAt.toISOString())} · ${prices.bars.length} symbols`
@@ -280,7 +341,7 @@ function Shell() {
             <CompareScreen bars={prices.bars} onSelect={setSymbol} />
           ) : tab === "alerts" ? (
             <>
-              <FilterBar choices={SEVERITIES} value={severity} onChange={setSeverity} />
+              <FilterBar choices={severityChoices} value={severity} onChange={setSeverity} />
               <AlertsScreen
                 alerts={alerts.data}
                 onSelect={setSymbol}
@@ -289,7 +350,7 @@ function Shell() {
             </>
           ) : (
             <>
-              <FilterBar choices={LABELS} value={label} onChange={setLabel} />
+              <FilterBar choices={labelChoices} value={label} onChange={setLabel} />
               <NewsScreen
                 news={news.data}
                 onRefresh={news.refresh}
@@ -307,7 +368,10 @@ function Shell() {
         underneath, the FlatList keeps its offset for free.
       */}
       {symbol ? (
-        <View style={styles.overlay}>
+        <View
+          style={[styles.overlay,
+                  { paddingTop: insets.top, paddingBottom: insets.bottom }]}
+        >
           <ScreenHeader
             title={symbol}
             subtitle="Price, alerts and headlines"
@@ -318,7 +382,10 @@ function Shell() {
       ) : null}
 
       {article ? (
-        <View style={styles.overlay}>
+        <View
+          style={[styles.overlay,
+                  { paddingTop: insets.top, paddingBottom: insets.bottom }]}
+        >
           <ArticleScreen item={article} onClose={() => setArticle(null)} />
         </View>
       ) : null}
@@ -326,8 +393,17 @@ function Shell() {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (C: Palette) => StyleSheet.create({
   safe: { flex: 1, backgroundColor: C.bg },
+  headerRow: {
+    flexDirection: "row", alignItems: "center", justifyContent: "space-between",
+  },
+  themeButton: {
+    paddingHorizontal: 11, paddingVertical: 5, borderRadius: 13,
+    backgroundColor: C.card,
+    borderWidth: StyleSheet.hairlineWidth, borderColor: C.line,
+  },
+  themeText: { color: C.dim, fontSize: 11.5, fontWeight: "600" },
   header: {
     paddingHorizontal: 20, paddingTop: 12, paddingBottom: 14,
     borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.line,

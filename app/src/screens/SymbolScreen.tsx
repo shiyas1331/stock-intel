@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 
 import {
@@ -11,7 +11,7 @@ import {
 } from "../api";
 import { Chart } from "../Chart";
 import { Choice, FilterBar } from "../FilterBar";
-import { C, OUTLOOK_COLOR, SEVERITY_COLOR, dayAndClock, inr } from "../theme";
+import { Palette, dayAndClock, inr, outlookColor, severityColor, useTheme } from "../theme";
 import { usePolling } from "../usePolling";
 
 type Props = { symbol: string; onOpen: (item: NewsItem) => void };
@@ -35,10 +35,13 @@ const RANGES: Choice<Range>[] = [
 ];
 
 function Legend() {
+  const C = useTheme();
+  const styles = useMemo(() => makeStyles(C), [C]);
+
   return (
     <View style={styles.legend}>
       {[["Close", C.up], ["SMA 5", C.dim], ["SMA 20", C.warn],
-        ["Alert", SEVERITY_COLOR.HIGH]].map(([label, colour]) => (
+        ["Alert", C.high]].map(([label, colour]) => (
         <View key={label} style={styles.legendItem}>
           <View style={[styles.swatch, { backgroundColor: colour }]} />
           <Text style={styles.legendText}>{label}</Text>
@@ -49,6 +52,9 @@ function Legend() {
 }
 
 export function SymbolScreen({ symbol, onOpen }: Props) {
+  const C = useTheme();
+  const styles = useMemo(() => makeStyles(C), [C]);
+
   const [range, setRange] = useState<Range>("120");
   const [section, setSection] = useState<Section>("summary");
   const series = usePolling(
@@ -87,10 +93,10 @@ export function SymbolScreen({ symbol, onOpen }: Props) {
             <Text style={styles.outlookTitle}>Outlook</Text>
             <View
               style={[styles.outlookPill,
-                      { borderColor: OUTLOOK_COLOR[outlook.label] ?? C.dim }]}
+                      { borderColor: outlookColor(C, outlook.label) }]}
             >
               <Text style={[styles.outlookPillText,
-                            { color: OUTLOOK_COLOR[outlook.label] ?? C.dim }]}>
+                            { color: outlookColor(C, outlook.label) }]}>
                 {outlook.label}
               </Text>
             </View>
@@ -141,7 +147,7 @@ export function SymbolScreen({ symbol, onOpen }: Props) {
         ) : (
           alerts.data.slice(0, 10).map((a) => (
             <View key={`${a.ts}`} style={styles.alertRow}>
-              <View style={[styles.pill, { backgroundColor: SEVERITY_COLOR[a.severity] }]}>
+              <View style={[styles.pill, { backgroundColor: severityColor(C, a.severity) }]}>
                 <Text style={styles.pillText}>{a.severity}</Text>
               </View>
               <View style={styles.alertBody}>
@@ -180,7 +186,7 @@ export function SymbolScreen({ symbol, onOpen }: Props) {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (C: Palette) => StyleSheet.create({
   body: { padding: 20, paddingBottom: 36, gap: 4 },
   priceBlock: { marginBottom: 10 },
   price: { color: C.text, fontSize: 30, fontWeight: "600", fontVariant: ["tabular-nums"] },

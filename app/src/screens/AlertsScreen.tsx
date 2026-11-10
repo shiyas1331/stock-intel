@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import {
   FlatList,
   Pressable,
@@ -8,7 +9,7 @@ import {
 } from "react-native";
 
 import { Alert } from "../api";
-import { C, SEVERITY_COLOR, dayAndClock } from "../theme";
+import { Palette, dayAndClock, severityColor, useTheme } from "../theme";
 
 type Props = {
   alerts: Alert[];
@@ -17,6 +18,9 @@ type Props = {
 };
 
 export function AlertsScreen({ alerts, onSelect, onRefresh }: Props) {
+  const C = useTheme();
+  const styles = useMemo(() => makeStyles(C), [C]);
+
   return (
     <FlatList
       data={alerts}
@@ -34,7 +38,7 @@ export function AlertsScreen({ alerts, onSelect, onRefresh }: Props) {
           <View style={styles.head}>
             <View style={styles.headLeft}>
               <View
-                style={[styles.pill, { backgroundColor: SEVERITY_COLOR[item.severity] }]}
+                style={[styles.pill, { backgroundColor: severityColor(C, item.severity) }]}
               >
                 <Text style={styles.pillText}>{item.severity}</Text>
               </View>
@@ -58,7 +62,7 @@ export function AlertsScreen({ alerts, onSelect, onRefresh }: Props) {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (C: Palette) => StyleSheet.create({
   list: { paddingVertical: 4 },
   row: { paddingHorizontal: 20, paddingVertical: 13, gap: 7 },
   rowPressed: { backgroundColor: C.card },

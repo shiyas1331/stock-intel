@@ -1,10 +1,4 @@
-import {
-  ForwardRefExoticComponent,
-  RefAttributes,
-  useEffect,
-  useRef,
-  useState,
-} from "react";
+import { ForwardRefExoticComponent, RefAttributes, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   BackHandler,
@@ -38,7 +32,7 @@ const WebView = RNWebView as unknown as ForwardRefExoticComponent<
 >;
 
 import { NewsItem } from "../api";
-import { C } from "../theme";
+import { Palette, useTheme } from "../theme";
 
 type Props = { item: NewsItem; onClose: () => void };
 
@@ -56,6 +50,9 @@ type Props = { item: NewsItem; onClose: () => void };
  * than clearing when the interstitial itself finishes loading.
  */
 export function ArticleScreen({ item, onClose }: Props) {
+  const C = useTheme();
+  const styles = useMemo(() => makeStyles(C), [C]);
+
   const [arrived, setArrived] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   const [canGoBack, setCanGoBack] = useState(false);
@@ -139,7 +136,7 @@ export function ArticleScreen({ item, onClose }: Props) {
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (C: Palette) => StyleSheet.create({
   wrap: { flex: 1, backgroundColor: C.bg },
   bar: {
     flexDirection: "row", alignItems: "center", justifyContent: "space-between",

@@ -1,6 +1,7 @@
+import { useMemo } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
-import { C } from "./theme";
+import { Palette, useTheme } from "./theme";
 
 export type Choice<T> = { value: T; label: string; tint?: string };
 
@@ -22,6 +23,9 @@ type Props<T> = {
  * row is scannable without reading it.
  */
 export function FilterBar<T extends string | null>({ choices, value, onChange }: Props<T>) {
+  const C = useTheme();
+  const styles = useMemo(() => makeStyles(C), [C]);
+
   return (
     <View style={styles.bar}>
       {choices.map((c) => {
@@ -41,7 +45,7 @@ export function FilterBar<T extends string | null>({ choices, value, onChange }:
   );
 }
 
-const styles = StyleSheet.create({
+const makeStyles = (C: Palette) => StyleSheet.create({
   bar: {
     flexDirection: "row",
     flexWrap: "wrap",

@@ -1,7 +1,7 @@
 import { View } from "react-native";
 import Svg, { Path } from "react-native-svg";
 
-import { C } from "./theme";
+import { Palette, useTheme } from "./theme";
 
 type Props = { points: number[]; width?: number; height?: number };
 
@@ -19,6 +19,8 @@ type Props = { points: number[]; width?: number; height?: number };
  * stock that has been sliding for two hours.
  */
 export function Sparkline({ points, width = 56, height = 22 }: Props) {
+  const C = useTheme();
+
   const clean = points.filter((p) => Number.isFinite(p));
   if (clean.length < 2) {
     return <View style={{ width, height }} />;
