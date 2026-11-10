@@ -1,3 +1,4 @@
+import { ListFooter } from "../ListFooter";
 import { useMemo } from "react";
 import {
   FlatList,
@@ -15,9 +16,15 @@ type Props = {
   alerts: Alert[];
   onSelect: (symbol: string) => void;
   onRefresh: () => void;
+  onEndReached: () => void;
+  loadingMore: boolean;
+  total: number;
 };
 
-export function AlertsScreen({ alerts, onSelect, onRefresh }: Props) {
+export function AlertsScreen({
+  alerts, onSelect, onRefresh, onEndReached, loadingMore, total,
+}: Props) {
+  const shownCount = alerts.length;
   const C = useTheme();
   const styles = useMemo(() => makeStyles(C), [C]);
 
@@ -26,6 +33,13 @@ export function AlertsScreen({ alerts, onSelect, onRefresh }: Props) {
       data={alerts}
       keyExtractor={(a) => `${a.symbol}-${a.ts}`}
       contentContainerStyle={styles.list}
+      onEndReached={onEndReached}
+      // Fires when the end is within half a screen, so the next page is usually already
+      // there by the time the reader arrives.
+      onEndReachedThreshold={0.5}
+      ListFooterComponent={
+        <ListFooter shown={shownCount} total={total} loading={loadingMore} />
+      }
       refreshControl={
         <RefreshControl refreshing={false} onRefresh={onRefresh} tintColor={C.dim} />
       }

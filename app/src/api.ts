@@ -165,6 +165,10 @@ function query(params: Record<string, string | number | boolean | undefined>): s
   return s ? `?${s}` : "";
 }
 
+export type Cursor = { ts: string | null; id: number };
+
+export type Page<T> = { items: T[]; total: number; next: Cursor | null };
+
 export type AlertQuery = { symbol?: string; severity?: Severity; limit?: number };
 export type NewsQuery = { symbol?: string; label?: SentimentLabel; limit?: number };
 
@@ -189,11 +193,30 @@ export async function fetchAlerts(q: AlertQuery = {},
   return json.alerts;
 }
 
+/** One page, with the cursor for the next. `next` is null at the end of the list. */
+export async function fetchAlertsPage(q: AlertQuery = {}, cursor?: Cursor | null,
+                                      signal?: AbortSignal): Promise<Page<Alert>> {
+  const json = await getJson<{ alerts: Alert[]; total: number; next: Cursor | null }>(
+    `/alerts${query({ limit: 40, ...q,
+                      cursor_ts: cursor?.ts ?? undefined,
+                      cursor_id: cursor?.id })}`, signal);
+  return { items: json.alerts, total: json.total, next: json.next };
+}
+
 export async function fetchNews(q: NewsQuery = {},
                                 signal?: AbortSignal): Promise<NewsItem[]> {
   const json = await getJson<{ news: NewsItem[] }>(
     `/news${query({ limit: 60, ...q })}`, signal);
   return json.news;
+}
+
+export async function fetchNewsPage(q: NewsQuery = {}, cursor?: Cursor | null,
+                                    signal?: AbortSignal): Promise<Page<NewsItem>> {
+  const json = await getJson<{ news: NewsItem[]; total: number; next: Cursor | null }>(
+    `/news${query({ limit: 40, ...q,
+                    cursor_ts: cursor?.ts ?? undefined,
+                    cursor_id: cursor?.id })}`, signal);
+  return { items: json.news, total: json.total, next: json.next };
 }
 
 export async function fetchAlertSummary(signal?: AbortSignal): Promise<AlertSummary[]> {

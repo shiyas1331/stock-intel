@@ -339,24 +339,49 @@ def latest(
     return {"window_minutes": window_minutes, "count": len(rows), "bars": rows}
 
 
+# Keyset, not OFFSET. Alerts arrive continuously, so an offset-based page 2 skips or
+# repeats rows whenever something lands between requests. Comparing the (ts, id) tuple
+# against the last row of the previous page is stable no matter what arrives in between.
 ALERTS = """
-SELECT symbol, ts, score, severity, reason, features, created_at
+SELECT id, symbol, ts, score, severity, reason, features, created_at
 FROM alerts
 WHERE (%(symbol)s IS NULL OR symbol = %(symbol)s)
   AND (%(severity)s IS NULL OR severity = %(severity)s)
-ORDER BY ts DESC
+  AND (%(cursor_ts)s IS NULL OR (ts, id) < (%(cursor_ts)s, %(cursor_id)s))
+ORDER BY ts DESC, id DESC
 LIMIT %(limit)s
 """
 
+ALERTS_TOTAL = """
+SELECT count(*) AS total FROM alerts
+WHERE (%(symbol)s IS NULL OR symbol = %(symbol)s)
+  AND (%(severity)s IS NULL OR severity = %(severity)s)
+"""
+
+# coalesce in the cursor comparison because published_at is nullable, and a NULL on
+# either side of a tuple comparison makes the whole predicate NULL — which would silently
+# return nothing rather than the next page.
 NEWS = """
-SELECT symbol, title, source, url, published_at, sentiment_label, sentiment_score, relevant
+SELECT id, symbol, title, source, url, published_at, sentiment_label, sentiment_score,
+       relevant
 FROM news
 WHERE (%(symbol)s IS NULL OR symbol = %(symbol)s)
   AND (NOT %(scored_only)s OR sentiment_label IS NOT NULL)
   AND (NOT %(relevant_only)s OR relevant)
   AND (%(label)s IS NULL OR sentiment_label = %(label)s)
-ORDER BY published_at DESC NULLS LAST, id DESC
+  AND (%(cursor_ts)s IS NULL
+       OR (coalesce(published_at, 'epoch'::timestamptz), id)
+          < (coalesce(%(cursor_ts)s::timestamptz, 'epoch'::timestamptz), %(cursor_id)s))
+ORDER BY coalesce(published_at, 'epoch'::timestamptz) DESC, id DESC
 LIMIT %(limit)s
+"""
+
+NEWS_TOTAL = """
+SELECT count(*) AS total FROM news
+WHERE (%(symbol)s IS NULL OR symbol = %(symbol)s)
+  AND (NOT %(scored_only)s OR sentiment_label IS NOT NULL)
+  AND (NOT %(relevant_only)s OR relevant)
+  AND (%(label)s IS NULL OR sentiment_label = %(label)s)
 """
 
 # One row per symbol for the list screen: how it feels and whether it is misbehaving.
@@ -383,14 +408,24 @@ def alerts(
     symbol: str | None = None,
     severity: str | None = Query(None, pattern="^(HIGH|MEDIUM|LOW)$"),
     limit: int = Query(50, ge=1, le=500),
+    cursor_ts: str | None = Query(None, description="`ts` of the last row you have"),
+    cursor_id: int | None = Query(None, description="`id` of the last row you have"),
 ) -> dict:
-    """Anomaly alerts, newest first. `severity` filters to one band."""
-    params = {"symbol": symbol.upper() if symbol else None,
-              "severity": severity, "limit": limit}
+    """Anomaly alerts, newest first.
+
+    `total` is how many match the filter, not how many are returned — a list that shows
+    60 of 2,522 should not report 60 as the count.
+    """
+    params = {"symbol": symbol.upper() if symbol else None, "severity": severity,
+              "limit": limit, "cursor_ts": cursor_ts, "cursor_id": cursor_id}
     with _cursor() as cur:
         cur.execute(ALERTS, params)
         rows = _rows(cur)
-    return {"count": len(rows), "alerts": rows}
+        cur.execute(ALERTS_TOTAL, params)
+        total = _rows(cur)[0]["total"]
+    nxt = ({"ts": rows[-1]["ts"], "id": rows[-1]["id"]}
+           if len(rows) == limit else None)
+    return {"count": len(rows), "total": total, "next": nxt, "alerts": rows}
 
 
 @app.get("/news")
@@ -400,6 +435,8 @@ def news(
     scored_only: bool = True,
     relevant_only: bool = True,
     limit: int = Query(50, ge=1, le=500),
+    cursor_ts: str | None = Query(None, description="`published_at` of your last row"),
+    cursor_id: int | None = Query(None, description="`id` of your last row"),
 ) -> dict:
     """Headlines with FinBERT sentiment. `sentiment_score` is signed polarity, [-1, 1].
 
@@ -407,11 +444,16 @@ def news(
     what the relevance measurement in the report is drawn from.
     """
     params = {"symbol": symbol.upper() if symbol else None, "label": label,
-              "scored_only": scored_only, "relevant_only": relevant_only, "limit": limit}
+              "scored_only": scored_only, "relevant_only": relevant_only, "limit": limit,
+              "cursor_ts": cursor_ts, "cursor_id": cursor_id}
     with _cursor() as cur:
         cur.execute(NEWS, params)
         rows = _rows(cur)
-    return {"count": len(rows), "news": rows}
+        cur.execute(NEWS_TOTAL, params)
+        total = _rows(cur)[0]["total"]
+    nxt = ({"ts": rows[-1]["published_at"], "id": rows[-1]["id"]}
+           if len(rows) == limit else None)
+    return {"count": len(rows), "total": total, "next": nxt, "news": rows}
 
 
 # Per-symbol alert counts, so the price list can show which symbols are misbehaving

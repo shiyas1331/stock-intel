@@ -19,6 +19,8 @@ type Props = { symbol: string; onOpen: (item: NewsItem) => void };
 // The detail screen's lower half. The chart and outlook stay pinned above as the page's
 // identity; only the explanatory content below changes, which keeps the price in view
 // while the reader moves between the plain-English summary and the raw rows.
+const STEP = 10;
+
 type Section = "summary" | "alerts" | "news";
 const SECTIONS: Choice<Section>[] = [
   { value: "summary", label: "Summary" },
@@ -57,11 +59,14 @@ export function SymbolScreen({ symbol, onOpen }: Props) {
 
   const [range, setRange] = useState<Range>("120");
   const [section, setSection] = useState<Section>("summary");
+  const [shown, setShown] = useState(STEP);
   const series = usePolling(
     (s) => fetchSeries(symbol, Number(range), s), [], [symbol, range]);
   // Enough to cover the longest range; the chart keeps only those inside its window.
   const alerts = usePolling((s) => fetchAlerts({ symbol, limit: 60 }, s), [], [symbol]);
-  const news = usePolling((s) => fetchNews({ symbol, limit: 10 }, s), [], [symbol]);
+  // Fetch a deep slice and reveal it progressively: a symbol has tens of each, and a
+  // round trip per "show more" would be slower than it is worth at this size.
+  const news = usePolling((s) => fetchNews({ symbol, limit: 60 }, s), [], [symbol]);
   const summary = usePolling((s) => fetchSummary(symbol, s), null, [symbol]);
   // /outlook returns all fifteen; picking one here avoids a second endpoint for a list
   // the app is already holding.
@@ -140,7 +145,11 @@ export function SymbolScreen({ symbol, onOpen }: Props) {
         through the gutters as they pass behind it.
       */}
       <View style={styles.stickyTabs}>
-        <FilterBar choices={SECTIONS} value={section} onChange={setSection} />
+        <FilterBar
+          choices={SECTIONS}
+          value={section}
+          onChange={(next) => { setSection(next); setShown(STEP); }}
+        />
       </View>
 
       <View>
@@ -162,7 +171,7 @@ export function SymbolScreen({ symbol, onOpen }: Props) {
         alerts.data.length === 0 ? (
           <Text style={styles.empty}>No alerts for {symbol}.</Text>
         ) : (
-          alerts.data.slice(0, 10).map((a) => (
+          alerts.data.slice(0, shown).map((a) => (
             <View key={`${a.ts}`} style={styles.alertRow}>
               <View style={[styles.pill, { backgroundColor: severityColor(C, a.severity) }]}>
                 <Text style={styles.pillText}>{a.severity}</Text>
@@ -177,7 +186,7 @@ export function SymbolScreen({ symbol, onOpen }: Props) {
       ) : news.data.length === 0 ? (
         <Text style={styles.empty}>No scored headlines for {symbol}.</Text>
       ) : (
-        news.data.map((n, i) => (
+        news.data.slice(0, shown).map((n, i) => (
           <Pressable
             key={`${i}-${n.url.slice(-20)}`}
             onPress={() => onOpen(n)}
@@ -195,6 +204,23 @@ export function SymbolScreen({ symbol, onOpen }: Props) {
         ))
       )}
 
+      {section !== "summary" ? (
+        (() => {
+          const items = section === "alerts" ? alerts.data : news.data;
+          if (items.length <= shown) {
+            return items.length ? (
+              <Text style={styles.moreNote}>All {items.length} shown</Text>
+            ) : null;
+          }
+          return (
+            <Pressable onPress={() => setShown((n) => n + STEP)} style={styles.moreButton}>
+              <Text style={styles.moreText}>
+                Show more · {shown} of {items.length}
+              </Text>
+            </Pressable>
+          );
+        })()
+      ) : null}
       </View>
 
       {/* SEBI rules: this is not investment advice, and the app must not imply it is. */}
@@ -237,6 +263,13 @@ const makeStyles = (C: Palette) => StyleSheet.create({
     textTransform: "uppercase", letterSpacing: 0.6,
   },
   empty: { color: C.dim, fontSize: 12, paddingVertical: 10 },
+  moreButton: {
+    marginTop: 12, paddingVertical: 10, borderRadius: 10, alignItems: "center",
+    backgroundColor: C.card,
+    borderWidth: StyleSheet.hairlineWidth, borderColor: C.line,
+  },
+  moreText: { color: C.text, fontSize: 12.5, fontWeight: "600" },
+  moreNote: { color: C.dim, fontSize: 11.5, textAlign: "center", paddingVertical: 14 },
   summary: { gap: 11, paddingTop: 12 },
   summaryPara: { color: C.text, fontSize: 13.5, lineHeight: 20 },
   summarySource: { color: C.dim, fontSize: 11, fontStyle: "italic", marginTop: 2 },

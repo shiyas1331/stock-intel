@@ -36,9 +36,12 @@ import {
   OutlookResponse,
   SentimentLabel,
   Severity,
+  Alert,
   fetchAlertSummary,
   fetchAlerts,
+  fetchAlertsPage,
   fetchNews,
+  fetchNewsPage,
   fetchOutlook,
   fetchSentiment,
   fetchSymbols,
@@ -53,11 +56,12 @@ import { NewsScreen } from "./src/screens/NewsScreen";
 import { OutlookScreen } from "./src/screens/OutlookScreen";
 import { PricesScreen } from "./src/screens/PricesScreen";
 import { SymbolScreen } from "./src/screens/SymbolScreen";
-import { Palette, clock, severityColor, useTheme , DARK, LIGHT, ThemeContext, ThemeModeContext, ThemeMode, useThemeMode } from "./src/theme";
+import { Palette, clock, severityColor, useTheme , DARK, LIGHT, ThemeContext, ThemeModeContext, ThemeMode, useThemeMode, compactCount } from "./src/theme";
 import {
   useAlertNotifications,
   useNotificationNavigation,
 } from "./src/useAlertNotifications";
+import { usePagedList } from "./src/usePagedList";
 import { usePolling } from "./src/usePolling";
 import { usePrices } from "./src/usePrices";
 
@@ -190,10 +194,12 @@ function Shell() {
   const prices = usePrices();
   // The filters are in `deps`, so changing a chip refetches at once rather than waiting
   // out the poll interval.
-  const alerts = usePolling(
-    (s) => fetchAlerts({ severity: severity ?? undefined }, s), [], [severity]);
-  const news = usePolling(
-    (s) => fetchNews({ label: label ?? undefined }, s), [], [label]);
+  const alerts = usePagedList<Alert>(
+    (cursor, s) => fetchAlertsPage({ severity: severity ?? undefined }, cursor, s),
+    [severity]);
+  const news = usePagedList<NewsItem>(
+    (cursor, s) => fetchNewsPage({ label: label ?? undefined }, cursor, s),
+    [label]);
   const sentiment = usePolling(fetchSentiment, []);
   const alertSummary = usePolling(fetchAlertSummary, []);
   const outlook = usePolling(fetchOutlook, EMPTY_OUTLOOK);
@@ -260,14 +266,16 @@ function Shell() {
     prices.error ?? alerts.error ?? news.error ?? sentiment.error ?? outlook.error;
   const booting = prices.loading && prices.bars.length === 0;
 
+  // Real totals, not page sizes. "Alerts 60" read as the number of anomalies found when
+  // the figure was simply how many had been fetched; there are 2,522.
   const counts: Record<Tab, number> = {
     prices: prices.bars.length,
     outlook: outlook.data.outlook.length,
     // No count: "Compare 15" would suggest fifteen comparisons rather than fifteen
     // choices, and the tab is an action rather than a list.
     compare: 0,
-    alerts: alerts.data.length,
-    news: news.data.length,
+    alerts: alerts.total,
+    news: news.total,
   };
 
   return (
@@ -310,7 +318,7 @@ function Shell() {
               >
                 <Text style={[styles.tabText, tab === t.key && styles.tabTextActive]}>
                   {t.label}
-                  {counts[t.key] ? ` ${counts[t.key]}` : ""}
+                  {counts[t.key] ? ` ${compactCount(counts[t.key])}` : ""}
                 </Text>
               </Pressable>
             ))}
@@ -343,7 +351,10 @@ function Shell() {
             <>
               <FilterBar choices={severityChoices} value={severity} onChange={setSeverity} />
               <AlertsScreen
-                alerts={alerts.data}
+                alerts={alerts.items}
+                total={alerts.total}
+                loadingMore={alerts.loadingMore}
+                onEndReached={alerts.loadMore}
                 onSelect={setSymbol}
                 onRefresh={alerts.refresh}
               />
@@ -352,7 +363,10 @@ function Shell() {
             <>
               <FilterBar choices={labelChoices} value={label} onChange={setLabel} />
               <NewsScreen
-                news={news.data}
+                news={news.items}
+                total={news.total}
+                loadingMore={news.loadingMore}
+                onEndReached={news.loadMore}
                 onRefresh={news.refresh}
                 onOpen={setArticle}
               />
@@ -418,7 +432,11 @@ const makeStyles = (C: Palette) => StyleSheet.create({
   bannerTitle: { color: C.warn, fontSize: 13, fontWeight: "600" },
   bannerBody: { color: C.dim, fontSize: 12, marginTop: 2, lineHeight: 17 },
   tabs: {
-    flexDirection: "row", gap: 8, paddingHorizontal: 16, paddingVertical: 10,
+    // Wraps rather than scrolling. Showing the real alert total pushed the fifth tab
+    // clean off the right edge — not clipped, unreachable — and a horizontal scroll
+    // would have hidden it just as effectively. A second line keeps every tab visible.
+    flexDirection: "row", flexWrap: "wrap", gap: 8,
+    paddingHorizontal: 16, paddingVertical: 10,
     borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.line,
   },
   tab: { paddingHorizontal: 14, paddingVertical: 7, borderRadius: 16, backgroundColor: C.card },

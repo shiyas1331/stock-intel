@@ -1,3 +1,4 @@
+import { ListFooter } from "../ListFooter";
 import { useMemo } from "react";
 import {
   FlatList,
@@ -14,6 +15,9 @@ import { Palette, dayAndClock, useTheme } from "../theme";
 type Props = {
   news: NewsItem[];
   onRefresh: () => void;
+  onEndReached: () => void;
+  loadingMore: boolean;
+  total: number;
   onOpen: (item: NewsItem) => void;
   showSymbol?: boolean;
 };
@@ -32,7 +36,10 @@ function labelTone(C: Palette, label: string | null): string {
   return C.low;
 }
 
-export function NewsScreen({ news, onRefresh, onOpen, showSymbol = true }: Props) {
+export function NewsScreen({
+  news, onRefresh, onOpen, onEndReached, loadingMore, total, showSymbol = true,
+}: Props) {
+  const shownCount = news.length;
   const C = useTheme();
   const styles = useMemo(() => makeStyles(C), [C]);
 
@@ -41,6 +48,13 @@ export function NewsScreen({ news, onRefresh, onOpen, showSymbol = true }: Props
       data={news}
       keyExtractor={(n, i) => `${n.symbol}-${i}-${n.url.slice(-24)}`}
       contentContainerStyle={styles.list}
+      onEndReached={onEndReached}
+      // Fires when the end is within half a screen, so the next page is usually already
+      // there by the time the reader arrives.
+      onEndReachedThreshold={0.5}
+      ListFooterComponent={
+        <ListFooter shown={shownCount} total={total} loading={loadingMore} />
+      }
       refreshControl={
         <RefreshControl refreshing={false} onRefresh={onRefresh} tintColor={C.dim} />
       }

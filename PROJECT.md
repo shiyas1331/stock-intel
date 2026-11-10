@@ -288,6 +288,22 @@ The developer is an experienced Android / React Native engineer; data engineerin
   index as they appear and unstick the wrong element.
 - The sticky row uses `marginHorizontal: -20` against the container's padding so it spans
   the full width; without that, rows show through the gutters as they pass behind it.
+- `/alerts` and `/news` return a **total** alongside the page. The tab read "Alerts 60"
+  when 60 was the page size, not the count — anyone reading it would conclude the system
+  found 60 anomalies rather than 2,522.
+- Pagination is **keyset, not OFFSET**: `(ts, id) < (cursor_ts, cursor_id)`. Alerts arrive
+  continuously, so an offset-based page 2 skips or repeats rows whenever something lands
+  between requests. The id in the tuple matters — alerts share a timestamp routinely, and
+  `ts <` alone would drop every row from the boundary second.
+- The news cursor coalesces `published_at` to epoch on both sides. It is nullable, and a
+  NULL anywhere in a tuple comparison makes the whole predicate NULL, which returns an
+  empty page rather than the next one.
+- Paged lists do not poll. Polling replaces the data, which would discard every page the
+  reader had loaded and jump them to the top; the two behaviours cannot share one list.
+  Pull-to-refresh is the explicit version. The notification watcher keeps its own small
+  poll, since it only needs the newest row.
+- Tab counts are abbreviated (2,522 -> "2.5k") and the tab row wraps. Showing the real
+  total pushed the fifth tab clean off the right edge — not clipped, unreachable.
 - The watchlist lives in the `symbols` table, not `config/watchlist.yaml`. The YAML is kept
   as a **seed**: `common/symbols.seed_from_yaml()` inserts anything missing on first use,
   so a fresh database still comes up with the original fifteen.

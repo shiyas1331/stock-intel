@@ -81,6 +81,19 @@ export function outlookColor(C: Palette, label: string): string {
  *  recolouring them per theme would make two screenshots disagree about which is which. */
 export const SERIES_COLORS = ["#2E9E6B", "#C08A1E", "#3C84C4", "#9557C0"];
 
+/**
+ * Compact counts for the tab row: 2522 -> "2.5k".
+ *
+ * Showing the real total pushed the five tabs past the screen width and clipped the last
+ * one. The honest number still has to fit, and at a glance "2.5k" carries the same
+ * meaning — the exact figure is on the list's own footer.
+ */
+export function compactCount(n: number): string {
+  if (n < 1000) return String(n);
+  const thousands = n / 1000;
+  return `${thousands >= 10 ? Math.round(thousands) : thousands.toFixed(1)}k`;
+}
+
 export const inr = new Intl.NumberFormat("en-IN", {
   minimumFractionDigits: 2,
   maximumFractionDigits: 2,
