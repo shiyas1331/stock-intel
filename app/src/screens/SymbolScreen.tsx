@@ -1,10 +1,10 @@
 import { useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 
-import { NewsItem, fetchAlerts, fetchNews, fetchSeries } from "../api";
+import { NewsItem, fetchAlerts, fetchNews, fetchOutlook, fetchSeries } from "../api";
 import { Chart } from "../Chart";
 import { Choice, FilterBar } from "../FilterBar";
-import { C, SEVERITY_COLOR, dayAndClock, inr } from "../theme";
+import { C, OUTLOOK_COLOR, SEVERITY_COLOR, dayAndClock, inr } from "../theme";
 import { usePolling } from "../usePolling";
 
 type Props = { symbol: string; onOpen: (item: NewsItem) => void };
@@ -38,6 +38,15 @@ export function SymbolScreen({ symbol, onOpen }: Props) {
   // Enough to cover the longest range; the chart keeps only those inside its window.
   const alerts = usePolling((s) => fetchAlerts({ symbol, limit: 60 }, s), [], [symbol]);
   const news = usePolling((s) => fetchNews({ symbol, limit: 10 }, s), [], [symbol]);
+  // /outlook returns all fifteen; picking one here avoids a second endpoint for a list
+  // the app is already holding.
+  const outlookAll = usePolling(fetchOutlook, {
+    model: { version: null, horizon_min: null, accuracy_pct: null, auc: null,
+             beats_majority_baseline: null },
+    disclaimer: "", outlook: [],
+  });
+  const outlook = outlookAll.data.outlook.find((o) => o.symbol === symbol);
+  const model = outlookAll.data.model;
 
   const bars = series.data;
   const last = bars.length ? bars[bars.length - 1] : null;
@@ -50,6 +59,40 @@ export function SymbolScreen({ symbol, onOpen }: Props) {
           <Text style={styles.priceSub}>
             {bars.length} bars · last {dayAndClock(last.ts)}
           </Text>
+        </View>
+      ) : null}
+
+      {outlook ? (
+        <View style={styles.outlook}>
+          <View style={styles.outlookHead}>
+            <Text style={styles.outlookTitle}>Outlook</Text>
+            <View
+              style={[styles.outlookPill,
+                      { borderColor: OUTLOOK_COLOR[outlook.label] ?? C.dim }]}
+            >
+              <Text style={[styles.outlookPillText,
+                            { color: OUTLOOK_COLOR[outlook.label] ?? C.dim }]}>
+                {outlook.label}
+              </Text>
+            </View>
+          </View>
+          <Text style={styles.outlookBody}>
+            {outlook.forecast
+              ? `Forecast ${outlook.forecast.direction} over ${outlook.forecast.horizon_min} min ` +
+                `(${(outlook.forecast.prob_up * 100).toFixed(0)}% up)`
+              : "No forecast yet"}
+            {outlook.sentiment
+              ? `  ·  news ${outlook.sentiment.avg_polarity >= 0 ? "+" : ""}${outlook.sentiment.avg_polarity.toFixed(2)} from ${outlook.sentiment.headlines} headlines`
+              : "  ·  no scored headlines"}
+          </Text>
+          {model.accuracy_pct != null ? (
+            <Text style={styles.outlookCaveat}>
+              The direction model is {model.accuracy_pct}% accurate on held-out data
+              {model.beats_majority_baseline === false
+                ? " — not significantly better than always predicting DOWN."
+                : "."}
+            </Text>
+          ) : null}
         </View>
       ) : null}
 
@@ -109,6 +152,19 @@ const styles = StyleSheet.create({
   priceBlock: { marginBottom: 10 },
   price: { color: C.text, fontSize: 30, fontWeight: "600", fontVariant: ["tabular-nums"] },
   priceSub: { color: C.dim, fontSize: 12, marginTop: 2 },
+  outlook: {
+    backgroundColor: C.card, borderRadius: 10, padding: 14, gap: 6, marginBottom: 14,
+    borderWidth: StyleSheet.hairlineWidth, borderColor: C.line,
+  },
+  outlookHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  outlookTitle: {
+    color: C.text, fontSize: 12, fontWeight: "600",
+    textTransform: "uppercase", letterSpacing: 0.6,
+  },
+  outlookPill: { paddingHorizontal: 9, paddingVertical: 3, borderRadius: 11, borderWidth: 1 },
+  outlookPillText: { fontSize: 11, fontWeight: "700" },
+  outlookBody: { color: C.text, fontSize: 12.5, lineHeight: 18 },
+  outlookCaveat: { color: C.dim, fontSize: 11, lineHeight: 16, fontStyle: "italic" },
   legend: { flexDirection: "row", gap: 16, marginTop: 8, marginBottom: 4 },
   legendItem: { flexDirection: "row", alignItems: "center", gap: 6 },
   swatch: { width: 10, height: 2.5, borderRadius: 2 },

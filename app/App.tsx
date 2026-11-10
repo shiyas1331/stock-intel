@@ -13,11 +13,13 @@ import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import {
   API_BASE,
   NewsItem,
+  OutlookResponse,
   SentimentLabel,
   Severity,
   fetchAlertSummary,
   fetchAlerts,
   fetchNews,
+  fetchOutlook,
   fetchSentiment,
 } from "./src/api";
 import { Choice, FilterBar } from "./src/FilterBar";
@@ -25,18 +27,29 @@ import { PRICE_SORTS, PriceSort } from "./src/sorting";
 import { AlertsScreen } from "./src/screens/AlertsScreen";
 import { ArticleScreen } from "./src/screens/ArticleScreen";
 import { NewsScreen } from "./src/screens/NewsScreen";
+import { OutlookScreen } from "./src/screens/OutlookScreen";
 import { PricesScreen } from "./src/screens/PricesScreen";
 import { SymbolScreen } from "./src/screens/SymbolScreen";
 import { C, SEVERITY_COLOR, clock } from "./src/theme";
 import { usePolling } from "./src/usePolling";
 import { usePrices } from "./src/usePrices";
 
-type Tab = "prices" | "alerts" | "news";
+type Tab = "prices" | "outlook" | "alerts" | "news";
 const TABS: { key: Tab; label: string }[] = [
   { key: "prices", label: "Prices" },
+  { key: "outlook", label: "Outlook" },
   { key: "alerts", label: "Alerts" },
   { key: "news", label: "News" },
 ];
+
+const EMPTY_OUTLOOK: OutlookResponse = {
+  model: {
+    version: null, horizon_min: null, accuracy_pct: null, auc: null,
+    beats_majority_baseline: null,
+  },
+  disclaimer: "Educational project. Not investment advice.",
+  outlook: [],
+};
 
 // null means "no filter", which is why the chip values are nullable.
 const SEVERITIES: Choice<Severity | null>[] = [
@@ -88,6 +101,7 @@ function Shell() {
     (s) => fetchNews({ label: label ?? undefined }, s), [], [label]);
   const sentiment = usePolling(fetchSentiment, []);
   const alertSummary = usePolling(fetchAlertSummary, []);
+  const outlook = usePolling(fetchOutlook, EMPTY_OUTLOOK);
 
   /**
    * Android's hardware back must unwind the same way the on-screen "‹ Back" does.
@@ -125,11 +139,13 @@ function Shell() {
   };
 
   // Alerts and news are historical, so only the price poll says the pipeline is alive.
-  const error = prices.error ?? alerts.error ?? news.error ?? sentiment.error;
+  const error =
+    prices.error ?? alerts.error ?? news.error ?? sentiment.error ?? outlook.error;
   const booting = prices.loading && prices.bars.length === 0;
 
   const counts: Record<Tab, number> = {
     prices: prices.bars.length,
+    outlook: outlook.data.outlook.length,
     alerts: alerts.data.length,
     news: news.data.length,
   };
@@ -207,6 +223,14 @@ function Shell() {
                 onRefresh={refreshPrices}
               />
             </>
+          ) : tab === "outlook" ? (
+            <OutlookScreen
+              outlook={outlook.data.outlook}
+              model={outlook.data.model}
+              disclaimer={outlook.data.disclaimer}
+              onSelect={setSymbol}
+              onRefresh={outlook.refresh}
+            />
           ) : tab === "alerts" ? (
             <>
               <FilterBar choices={SEVERITIES} value={severity} onChange={setSeverity} />

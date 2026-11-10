@@ -13,6 +13,12 @@ export const C = {
   low: "#6E7A89",
 };
 
+export const OUTLOOK_COLOR: Record<string, string> = {
+  Bullish: C.up,
+  Bearish: C.down,
+  Neutral: C.dim,
+};
+
 export const SEVERITY_COLOR: Record<string, string> = {
   HIGH: C.high,
   MEDIUM: C.medium,

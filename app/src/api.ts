@@ -72,6 +72,37 @@ export type SentimentSummary = {
   neutral: number;
 };
 
+export type OutlookLabel = "Bullish" | "Neutral" | "Bearish";
+
+export type Outlook = {
+  symbol: string;
+  name: string;
+  label: OutlookLabel;
+  score: number;
+  forecast: {
+    direction: "UP" | "DOWN";
+    prob_up: number;
+    ts: string;
+    horizon_min: number;
+  } | null;
+  sentiment: { avg_polarity: number; headlines: number } | null;
+};
+
+/** What the model actually scored, so the app can show the forecast with its accuracy. */
+export type ModelMeta = {
+  version: string | null;
+  horizon_min: number | null;
+  accuracy_pct: number | null;
+  auc: number | null;
+  beats_majority_baseline: boolean | null;
+};
+
+export type OutlookResponse = {
+  model: ModelMeta;
+  disclaimer: string;
+  outlook: Outlook[];
+};
+
 async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, { signal });
   if (!res.ok) {
@@ -128,6 +159,10 @@ export async function fetchNews(q: NewsQuery = {},
 export async function fetchAlertSummary(signal?: AbortSignal): Promise<AlertSummary[]> {
   const json = await getJson<{ symbols: AlertSummary[] }>("/alerts/summary", signal);
   return json.symbols;
+}
+
+export async function fetchOutlook(signal?: AbortSignal): Promise<OutlookResponse> {
+  return getJson<OutlookResponse>("/outlook", signal);
 }
 
 export async function fetchSentiment(signal?: AbortSignal): Promise<SentimentSummary[]> {
