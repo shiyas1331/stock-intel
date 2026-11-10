@@ -59,7 +59,7 @@ _REASON = {
 }
 
 
-def _session_index(df: pd.DataFrame, window_minutes: int) -> pd.Series:
+def session_index(df: pd.DataFrame, window_minutes: int) -> pd.Series:
     """Number each symbol's trading sessions, by finding the gaps between bars.
 
     Derived from the spacing of the bars themselves rather than from a clock, so it needs
@@ -75,13 +75,14 @@ def build_features(bars: pd.DataFrame, window_minutes: int = 1) -> pd.DataFrame:
 
     Needs INPUT_COLUMNS. Rows whose features cannot be computed — the first bars of each
     session, per the warm-up above — come back with NaN; `complete_rows` drops them.
+    Also returns a `session` column numbering each symbol's trading days.
     """
     df = bars.sort_values(["symbol", "ts"]).copy()
     for col in ("open", "high", "low", "close", "volume"):
         df[col] = pd.to_numeric(df[col], errors="coerce")
 
-    df["_session"] = _session_index(df, window_minutes)
-    by_session = df.groupby(["symbol", "_session"], sort=False)
+    df["session"] = session_index(df, window_minutes)
+    by_session = df.groupby(["symbol", "session"], sort=False)
 
     # Zero or missing would divide to inf; leave those rows undefined instead.
     prev_close = by_session["close"].shift(1).replace(0, np.nan)
@@ -101,13 +102,16 @@ def build_features(bars: pd.DataFrame, window_minutes: int = 1) -> pd.DataFrame:
     df["vol_zscore"] = (df["volume"] - vol_mean) / vol_std
 
     ret_std = (
-        df.groupby(["symbol", "_session"], sort=False)["ret_1"]
+        df.groupby(["symbol", "session"], sort=False)["ret_1"]
         .transform(lambda s: _roll(s).std())
         .replace(0, np.nan)
     )
     df["ret_z"] = df["ret_1"] / ret_std
 
-    return df.drop(columns="_session")
+    # `session` is kept, not dropped: the forecast layer needs it to keep a sequence and
+    # its label inside one trading day, and recomputing it there would be a second copy of
+    # the same rule waiting to disagree with this one.
+    return df
 
 
 def complete_rows(df: pd.DataFrame) -> pd.DataFrame:

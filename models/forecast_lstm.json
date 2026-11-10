@@ -1,0 +1,54 @@
+{
+  "version": "lstm-24x6-h3-e10",
+  "horizon_min": 15,
+  "window_minutes": 5,
+  "results": [
+    {
+      "name": "majority class (DOWN)",
+      "accuracy": 51.1,
+      "auc": null,
+      "predicts_up_pct": 0.0
+    },
+    {
+      "name": "repeat last move",
+      "accuracy": 49.1,
+      "auc": 0.4879,
+      "predicts_up_pct": 47.3
+    },
+    {
+      "name": "logistic regression",
+      "accuracy": 50.39,
+      "auc": 0.5113,
+      "predicts_up_pct": 35.8
+    },
+    {
+      "name": "LSTM (epoch 10)",
+      "accuracy": 51.83,
+      "auc": 0.5167,
+      "predicts_up_pct": 52.5
+    }
+  ],
+  "comparisons": [
+    {
+      "against": "majority (DOWN)",
+      "lstm_wins": 1341,
+      "lstm_losses": 1304,
+      "p_value": 0.4839,
+      "significant": false
+    },
+    {
+      "against": "repeat last move",
+      "lstm_wins": 1822,
+      "lstm_losses": 1684,
+      "p_value": 0.0207,
+      "significant": true
+    },
+    {
+      "against": "logistic regression",
+      "lstm_wins": 866,
+      "lstm_losses": 793,
+      "p_value": 0.0771,
+      "significant": false
+    }
+  ]
+}
