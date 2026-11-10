@@ -281,6 +281,13 @@ The developer is an experienced Android / React Native engineer; data engineerin
 - The detail and article screens are absolutely positioned, so they sit outside
   `SafeAreaView`'s padding and need `useSafeAreaInsets()` applied directly — without it
   the screen's header drew over the status-bar clock.
+- The detail page's section tabs are pinned with `stickyHeaderIndices`. Scrolling a
+  hundred alerts otherwise left no way back to Summary or Headlines without scrolling all
+  the way up. The indices count direct children, so the content above and below is grouped
+  into one block each — the conditional price and outlook blocks would otherwise shift the
+  index as they appear and unstick the wrong element.
+- The sticky row uses `marginHorizontal: -20` against the container's padding so it spans
+  the full width; without that, rows show through the gutters as they pass behind it.
 - The watchlist lives in the `symbols` table, not `config/watchlist.yaml`. The YAML is kept
   as a **seed**: `common/symbols.seed_from_yaml()` inserts anything missing on first use,
   so a fresh database still comes up with the original fifteen.

@@ -77,7 +77,14 @@ export function SymbolScreen({ symbol, onOpen }: Props) {
   const last = bars.length ? bars[bars.length - 1] : null;
 
   return (
-    <ScrollView contentContainerStyle={styles.body}>
+    <ScrollView
+      contentContainerStyle={styles.body}
+      // Index 1 is the section tabs. stickyHeaderIndices counts direct children, so the
+      // content above and below is grouped into one block each — otherwise the
+      // conditional price and outlook blocks would shift the index as they appear.
+      stickyHeaderIndices={[1]}
+    >
+      <View>
       {last ? (
         <View style={styles.priceBlock}>
           <Text style={styles.price}>₹{inr.format(last.close)}</Text>
@@ -124,9 +131,19 @@ export function SymbolScreen({ symbol, onOpen }: Props) {
       <FilterBar choices={RANGES} value={range} onChange={setRange} />
       <Chart bars={bars} alerts={alerts.data} />
       <Legend />
+      </View>
 
-      <FilterBar choices={SECTIONS} value={section} onChange={setSection} />
+      {/*
+        Pinned below the screen header. Scrolling a hundred alerts otherwise leaves no way
+        back to the other sections without scrolling all the way up. The negative margin
+        lets it span the full width despite the container's padding, so rows do not show
+        through the gutters as they pass behind it.
+      */}
+      <View style={styles.stickyTabs}>
+        <FilterBar choices={SECTIONS} value={section} onChange={setSection} />
+      </View>
 
+      <View>
       {section === "summary" ? (
         summary.data ? (
           <View style={styles.summary}>
@@ -178,6 +195,8 @@ export function SymbolScreen({ symbol, onOpen }: Props) {
         ))
       )}
 
+      </View>
+
       {/* SEBI rules: this is not investment advice, and the app must not imply it is. */}
       <Text style={styles.disclaimer}>
         Educational project. Not investment advice.
@@ -188,6 +207,11 @@ export function SymbolScreen({ symbol, onOpen }: Props) {
 
 const makeStyles = (C: Palette) => StyleSheet.create({
   body: { padding: 20, paddingBottom: 36, gap: 4 },
+  stickyTabs: {
+    backgroundColor: C.bg,
+    marginHorizontal: -20, paddingHorizontal: 20,
+    paddingTop: 6, paddingBottom: 2,
+  },
   priceBlock: { marginBottom: 10 },
   price: { color: C.text, fontSize: 30, fontWeight: "600", fontVariant: ["tabular-nums"] },
   priceSub: { color: C.dim, fontSize: 12, marginTop: 2 },
