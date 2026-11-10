@@ -51,7 +51,7 @@ import { PRICE_SORTS, PriceSort } from "./src/sorting";
 import { CollapsibleBar } from "./src/CollapsibleBar";
 import { StaggeredRow } from "./src/StaggeredRow";
 import { SearchField } from "./src/SearchField";
-import { Appear } from "./src/Appear";
+import { Appear, useRetained } from "./src/Appear";
 import { SkeletonList } from "./src/Skeleton";
 import { AlertsScreen } from "./src/screens/AlertsScreen";
 import { CompareScreen } from "./src/screens/CompareScreen";
@@ -200,6 +200,10 @@ function Shell() {
   // An open article covers the whole shell, including the header, so the publisher's page
   // gets the full screen and the app's own chrome does not compete with theirs.
   const [article, setArticle] = useState<NewsItem | null>(null);
+  // What the overlays should draw, which outlives what they are *for* by the length of
+  // one exit animation.
+  const shownSymbol = useRetained(symbol);
+  const shownArticle = useRetained(article);
   const [sort, setSort] = useState<PriceSort>("symbol");
   const [severity, setSeverity] = useState<Severity | null>(null);
   const [label, setLabel] = useState<SentimentLabel | null>(null);
@@ -487,32 +491,39 @@ function Shell() {
         losing the reader's place every time they looked at something. Kept mounted
         underneath, the FlatList keeps its offset for free.
       */}
-      {symbol ? (
-        // Keyed on the symbol so tapping a second stock from a comparison replays the
-        // entrance rather than silently swapping the contents of a page already on screen.
+      {/*
+        Rendered from the retained symbol rather than the live one, so the page still has
+        something to draw while it fades out — `symbol` is already null by then, which is
+        precisely what tells it to go. Keyed on the symbol so opening a second stock
+        replays the entrance instead of silently swapping the contents of a page that is
+        already on screen.
+      */}
+      {shownSymbol ? (
         <Appear
-          key={symbol}
+          key={shownSymbol}
+          visible={symbol !== null}
           style={[styles.overlay,
                   { paddingTop: insets.top, paddingBottom: insets.bottom }]}
           distance={16}
         >
           <ScreenHeader
-            title={symbol}
+            title={shownSymbol}
             subtitle="Price, alerts and headlines"
             onBack={() => setSymbol(null)}
           />
-          <SymbolScreen symbol={symbol} onOpen={setArticle} />
+          <SymbolScreen symbol={shownSymbol} onOpen={setArticle} />
         </Appear>
       ) : null}
 
-      {article ? (
+      {shownArticle ? (
         <Appear
-          key={article.url}
+          key={shownArticle.url}
+          visible={article !== null}
           style={[styles.overlay,
                   { paddingTop: insets.top, paddingBottom: insets.bottom }]}
           distance={16}
         >
-          <ArticleScreen item={article} onClose={() => setArticle(null)} />
+          <ArticleScreen item={shownArticle} onClose={() => setArticle(null)} />
         </Appear>
       ) : null}
     </SafeAreaView>
