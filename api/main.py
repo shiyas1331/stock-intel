@@ -378,6 +378,94 @@ GROUP BY symbol
 """
 
 
+COMPARE_SERIES = """
+SELECT symbol, ts, close FROM (
+    SELECT symbol, ts, close,
+           row_number() OVER (PARTITION BY symbol ORDER BY ts DESC) AS rn
+    FROM price_bars
+    WHERE window_minutes = %(window)s AND symbol = ANY(%(symbols)s)
+) t WHERE rn <= %(limit)s
+ORDER BY symbol, ts
+"""
+
+MAX_COMPARE = 4
+
+
+@app.get("/compare")
+def compare(
+    symbols: str,
+    limit: int = Query(120, ge=10, le=500),
+    window_minutes: int = Query(DEFAULT_WINDOW, ge=1),
+) -> dict:
+    """Two to four symbols side by side, with the series each one needs for a chart.
+
+    Closes are returned raw, not rebased. Comparing them needs each series normalised to a
+    common start, but that is a property of the chart rather than of the data, and the
+    numbers shown beside it (last price, change) are the real ones. The client rebases.
+    """
+    wanted = [s.strip().upper() for s in symbols.split(",") if s.strip()]
+    if not 2 <= len(wanted) <= MAX_COMPARE:
+        raise HTTPException(
+            400, f"choose between 2 and {MAX_COMPARE} symbols, got {len(wanted)}")
+    if len(set(wanted)) != len(wanted):
+        raise HTTPException(400, "symbols must be distinct")
+
+    known = {s["symbol"]: s["name"] for s in load_watchlist()}
+    unknown = [s for s in wanted if s not in known]
+    if unknown:
+        raise HTTPException(404, f"not in the watchlist: {', '.join(unknown)}")
+
+    with _cursor() as cur:
+        cur.execute(COMPARE_SERIES,
+                    {"symbols": wanted, "limit": limit, "window": window_minutes})
+        series: dict[str, list] = {s: [] for s in wanted}
+        for row in _rows(cur):
+            series[row["symbol"]].append({"ts": row["ts"], "close": row["close"]})
+
+        cur.execute(ALERT_SUMMARY)
+        alert_counts = {r["symbol"]: r for r in _rows(cur)}
+        cur.execute(SENTIMENT_SUMMARY)
+        sentiment = {r["symbol"]: r for r in _rows(cur)}
+        cur.execute(LATEST_FORECASTS)
+        forecasts = {r["symbol"]: r for r in _rows(cur)}
+
+    labels = {o["symbol"]: o["label"] for o in outlook()["outlook"]}
+
+    out = []
+    for sym in wanted:
+        points = series[sym]
+        change = None
+        if len(points) >= 2:
+            change = _change_pct(points[-1]["close"], points[-2]["close"])
+        window_change = None
+        if len(points) >= 2 and points[0]["close"]:
+            window_change = round(
+                (points[-1]["close"] - points[0]["close"]) / points[0]["close"] * 100, 3)
+        counts = alert_counts.get(sym, {})
+        sent = sentiment.get(sym)
+        fc = forecasts.get(sym)
+        out.append({
+            "symbol": sym,
+            "name": known[sym],
+            "close": points[-1]["close"] if points else None,
+            "change_pct": change,
+            # Move across the plotted window, which is what the chart actually shows and
+            # the only figure that compares fairly between a Rs 262 stock and a Rs 11,000 one.
+            "window_change_pct": window_change,
+            "alerts": {"total": counts.get("total", 0), "high": counts.get("high", 0)},
+            "sentiment": None if not sent else {
+                "avg_polarity": round(float(sent["avg_polarity"]), 4),
+                "headlines": sent["headlines"],
+            },
+            "forecast": None if not fc else {
+                "direction": fc["direction"], "prob_up": round(float(fc["prob_up"]), 4),
+            },
+            "outlook": labels.get(sym),
+            "series": points,
+        })
+    return {"count": len(out), "window_minutes": window_minutes, "compare": out}
+
+
 @app.get("/summary/{symbol}")
 def summary(symbol: str, window_minutes: int = Query(DEFAULT_WINDOW, ge=1)) -> dict:
     """One symbol explained in plain English, assembled from its own rows.

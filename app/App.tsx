@@ -25,6 +25,7 @@ import {
 import { Choice, FilterBar } from "./src/FilterBar";
 import { PRICE_SORTS, PriceSort } from "./src/sorting";
 import { AlertsScreen } from "./src/screens/AlertsScreen";
+import { CompareScreen } from "./src/screens/CompareScreen";
 import { ArticleScreen } from "./src/screens/ArticleScreen";
 import { NewsScreen } from "./src/screens/NewsScreen";
 import { OutlookScreen } from "./src/screens/OutlookScreen";
@@ -38,10 +39,11 @@ import {
 import { usePolling } from "./src/usePolling";
 import { usePrices } from "./src/usePrices";
 
-type Tab = "prices" | "outlook" | "alerts" | "news";
+type Tab = "prices" | "outlook" | "compare" | "alerts" | "news";
 const TABS: { key: Tab; label: string }[] = [
   { key: "prices", label: "Prices" },
   { key: "outlook", label: "Outlook" },
+  { key: "compare", label: "Compare" },
   { key: "alerts", label: "Alerts" },
   { key: "news", label: "News" },
 ];
@@ -163,6 +165,9 @@ function Shell() {
   const counts: Record<Tab, number> = {
     prices: prices.bars.length,
     outlook: outlook.data.outlook.length,
+    // No count: "Compare 15" would suggest fifteen comparisons rather than fifteen
+    // choices, and the tab is an action rather than a list.
+    compare: 0,
     alerts: alerts.data.length,
     news: news.data.length,
   };
@@ -248,6 +253,8 @@ function Shell() {
               onSelect={setSymbol}
               onRefresh={outlook.refresh}
             />
+          ) : tab === "compare" ? (
+            <CompareScreen bars={prices.bars} onSelect={setSymbol} />
           ) : tab === "alerts" ? (
             <>
               <FilterBar choices={SEVERITIES} value={severity} onChange={setSeverity} />

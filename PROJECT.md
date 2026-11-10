@@ -249,6 +249,21 @@ The developer is an experienced Android / React Native engineer; data engineerin
   query's `LIMIT 20` as a fact about the market; AXISBANK has 68.
 - The summary carries no disclaimer of its own. `/outlook` holds the canonical wording and
   the app renders it once per screen; having both put the same sentence on screen twice.
+- The comparison chart rebases every series to 100 at the start of the window. MARUTI
+  trades near Rs 11,500 and ITC near Rs 262, so raw closes on a shared axis render ITC as a
+  flat line along the bottom and say nothing about how either moved. Rebasing is the same
+  reasoning that makes the ML features dimensionless.
+- `/compare` returns raw closes and lets the client rebase: the rebasing belongs to the
+  chart, while the figures printed beside it (last price, change) must stay real.
+- Comparison points are placed by **timestamp**, not by index. About 4% of bars are missing
+  from the source and those gaps do not fall on the same minute for every symbol, so index
+  alignment would quietly shift one series against another along the time axis.
+- The comparison table's headline figure is the move across the plotted window, not the
+  last bar's change — the only number that compares fairly between stocks at very
+  different prices.
+- The comparison series palette avoids pairing the usual up-green with a down-red, since
+  the colours here identify stocks rather than direction and have to stay distinguishable
+  for common red/green colour-vision deficiencies.
 - Keep every component in its simplest working form first; cut nice-to-haves before evaluation.
 
 ## Measured: what the off-topic headlines were doing to sentiment

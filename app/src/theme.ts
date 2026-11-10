@@ -13,6 +13,11 @@ export const C = {
   low: "#6E7A89",
 };
 
+/** Up to four comparison series. Chosen to stay apart on a dark background and to remain
+ * distinguishable for the common red/green colour-vision deficiencies, which rules out
+ * pairing the usual up-green with a down-red here. */
+export const SERIES_COLORS = ["#3FBF86", "#D9A441", "#5AA9E6", "#B57BE0"];
+
 export const OUTLOOK_COLOR: Record<string, string> = {
   Bullish: C.up,
   Bearish: C.down,

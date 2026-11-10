@@ -103,6 +103,20 @@ export type OutlookResponse = {
   outlook: Outlook[];
 };
 
+export type CompareEntry = {
+  symbol: string;
+  name: string;
+  close: number | null;
+  change_pct: number | null;
+  /** Move across the plotted window — the only figure that compares fairly across prices. */
+  window_change_pct: number | null;
+  alerts: { total: number; high: number };
+  sentiment: { avg_polarity: number; headlines: number } | null;
+  forecast: { direction: "UP" | "DOWN"; prob_up: number } | null;
+  outlook: OutlookLabel | null;
+  series: { ts: string; close: number }[];
+};
+
 export type Summary = {
   symbol: string;
   paragraphs: string[];
@@ -170,6 +184,13 @@ export async function fetchNews(q: NewsQuery = {},
 export async function fetchAlertSummary(signal?: AbortSignal): Promise<AlertSummary[]> {
   const json = await getJson<{ symbols: AlertSummary[] }>("/alerts/summary", signal);
   return json.symbols;
+}
+
+export async function fetchCompare(symbols: string[], limit = 120,
+                                   signal?: AbortSignal): Promise<CompareEntry[]> {
+  const json = await getJson<{ compare: CompareEntry[] }>(
+    `/compare${query({ symbols: symbols.join(","), limit })}`, signal);
+  return json.compare;
 }
 
 export async function fetchSummary(symbol: string,
