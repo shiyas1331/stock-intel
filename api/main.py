@@ -717,14 +717,18 @@ def summary(symbol: str, window_minutes: int = Query(DEFAULT_WINDOW, ge=1)) -> d
         if bar:
             bar["change_pct"] = _change_pct(bar["close"], bar.pop("prev_close"))
 
-        cur.execute(ALERTS, {"symbol": sym, "severity": None, "limit": 20})
+        # cursor_* are part of these queries now; the summary wants the first page, so
+        # they are explicitly None rather than absent.
+        cur.execute(ALERTS, {"symbol": sym, "severity": None, "limit": 20,
+                             "cursor_ts": None, "cursor_id": None})
         alerts = _rows(cur)
 
         cur.execute(ONE_ALERT_COUNTS, {"symbol": sym})
         alert_counts = _rows(cur)[0]
 
         cur.execute(NEWS, {"symbol": sym, "label": None, "scored_only": True,
-                           "relevant_only": True, "limit": 20})
+                           "relevant_only": True, "limit": 20,
+                           "cursor_ts": None, "cursor_id": None})
         news = _rows(cur)
 
         cur.execute(ONE_SENTIMENT, {"symbol": sym})

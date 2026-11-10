@@ -164,8 +164,15 @@ export function SymbolScreen({ symbol, onOpen }: Props) {
               {summary.data.based_on.headlines} headlines on record.
             </Text>
           </View>
+        ) : summary.error ? (
+          // Says what happened. "Building the summary…" implied work was in progress
+          // while the endpoint was in fact returning 500, which hid a real break for as
+          // long as nobody opened the server log.
+          <Text style={styles.summaryError}>
+            Could not build the summary: {summary.error}
+          </Text>
         ) : (
-          <Text style={styles.empty}>Building the summary…</Text>
+          <Text style={styles.empty}>Loading…</Text>
         )
       ) : section === "alerts" ? (
         alerts.data.length === 0 ? (
@@ -269,6 +276,7 @@ const makeStyles = (C: Palette) => StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth, borderColor: C.line,
   },
   moreText: { color: C.text, fontSize: 12.5, fontWeight: "600" },
+  summaryError: { color: C.down, fontSize: 12.5, lineHeight: 18, paddingVertical: 10 },
   moreNote: { color: C.dim, fontSize: 11.5, textAlign: "center", paddingVertical: 14 },
   summary: { gap: 11, paddingTop: 12 },
   summaryPara: { color: C.text, fontSize: 13.5, lineHeight: 20 },
