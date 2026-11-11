@@ -446,6 +446,95 @@ source, not the pipeline: yfinance publishes a bar some time after it closes, th
 runs every 60 s, and the producer deliberately skips the bar still forming. No tuning
 here removes it, and a paid real-time feed is the only thing that would.
 
+## Measured: why sentiment cannot be added as a forecast feature
+
+The obvious next experiment after Day 7 was to feed FinBERT polarity into the LSTM as a
+feature and re-test. The data does not support it, and the reason is worth recording
+because it is a property of the source rather than a gap that more effort would close.
+
+Of 711 usable headlines — scored by FinBERT and passing the relevance filter — 710 were
+collected on seven calendar days, in three clusters:
+
+| dates | headlines |
+|---|---|
+| 16-18 Oct 2026 | 266 |
+| 8-11 Nov 2026 | 444 |
+| 23 Apr 2024 | 1 |
+
+That is not what the market did; it is when the fetcher happened to be running. Google
+News RSS returns only current headlines, so there is no way to collect the history
+retrospectively — a day not fetched is a day lost for good.
+
+Against 75 trading days of 5-minute bars, each symbol therefore carries news on **2 to 7
+distinct days**, and HDFCBANK, the best covered, has 97 headlines spread over six. A
+sentiment feature would be absent or stale for roughly 95% of training windows, and the
+held-out period (29 Oct - 10 Nov) draws essentially all of its 374 headlines from two
+days at its very end.
+
+A model trained on that would not be learning whether sentiment predicts direction. It
+would be learning what happened on 9 and 10 November, and the test accuracy would turn on
+those two days. The number would look like a result and would not be one, which is worse
+than not running the experiment.
+
+What the data does support is the narrower question, on the days where coverage exists:
+whether per-symbol average polarity correlates with that day's return across the 19
+symbols. Small n, stated plainly, and honest about being a cross-section rather than a
+forecast.
+
+The architectural lesson belongs in the report either way: a sentiment pipeline needs its
+news archive collected from the start, in parallel with prices, or the two can never be
+joined over a usable span. Nothing downstream can repair it.
+
+## Measured: re-evaluating on more data, and a baseline trap
+
+The Day 7 figures came from 15 symbols over 60 trading days. There are now 19 symbols and
+75 days, so the identical configuration was re-run on the larger set — same seed, same
+architecture, same horizon, only more data — writing to `models/forecast_lstm_19sym.pt`
+so the recorded model and its numbers stayed intact.
+
+58,356 windows, up from 36,310. Test set 9,194 windows over 15 days (24 Oct - 10 Nov).
+
+| model | 15 symbols | 19 symbols |
+|---|---|---|
+| majority class (from train: DOWN) | 51.10% | **46.14%** |
+| repeat last move | 49.10% | 48.62% |
+| logistic regression | 50.39% | 48.61% |
+| LSTM | 51.83% | 51.71% |
+| LSTM AUC | 0.5167 | 0.5245 |
+
+And McNemar, which on the first run said the LSTM was indistinguishable from always
+predicting DOWN:
+
+| LSTM vs | 15 symbols | 19 symbols |
+|---|---|---|
+| majority (DOWN) | p = 0.484, **ns** | p < 0.001, **significant** |
+| repeat last move | p = 0.021, significant | p < 0.001, significant |
+| logistic regression | p = 0.077, ns | p < 0.001, significant |
+
+**This is not the model improving, and reporting it as such would be wrong.** The LSTM
+went from 51.83% to 51.71% — unchanged within noise. What changed is its opponent. The
+majority-class baseline is fixed from the training set, where DOWN leads, but the new test
+window was an up period: 53.86% of its windows are UP, against 48.90% before. Always
+predicting DOWN therefore collapsed from 51.10% to 46.14%, and the LSTM "beat" it by
+standing still.
+
+The check that settles it: on this test window a constant **UP** predictor scores 53.86%,
+and the LSTM scores 51.71%. The model is beaten by the best constant predictor available.
+Its three new "significant" results measure a baseline failing, not skill.
+
+AUC is the number to trust across the two runs, because it does not move with class
+balance: 0.5167 then, 0.5245 now. Both are a hair above the 0.5 that means no information.
+
+So the conclusion from Day 7 stands, and the larger sample strengthens rather than
+overturns it. The 15-symbol figures remain the headline result; this run is a robustness
+check, and `models/forecast_lstm_19sym.json` is kept as its evidence.
+
+The methodological point is worth more to the report than the accuracy ever was: a
+majority-class baseline is only meaningful while the class balance holds, and when a model
+is near chance a drifting test period can manufacture significance in either direction.
+Paired tests on identical windows and a balance-free metric are what keep the comparison
+honest.
+
 ## Resolved: one Kafka topic carrying both bar intervals
 `ticks` holds 1-minute and 5-minute messages. The contract had no interval field, so a
 Spark job could not tell them apart and would aggregate whichever it read into its own
