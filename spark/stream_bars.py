@@ -30,9 +30,7 @@ import psycopg2
 from psycopg2.extras import execute_values
 
 from common.config import KAFKA_BOOTSTRAP, PG_DSN, TICKS_TOPIC
-from common.indicators import (
-    LOOKBACK, SMA_LONG, SMA_SHORT, ZSCORE_MIN_PERIODS, ZSCORE_WINDOW, _with_indicators,
-)
+from common.indicators import LOOKBACK, UPSERT, _read_history, _with_indicators
 from common.sparkenv import configure
 from ml.score_anomaly import DEFAULT_COOLDOWN_MINUTES, DEFAULT_MODEL, AnomalyScorer
 from ml.score_forecast import DEFAULT_MODEL as FORECAST_MODEL, ForecastScorer
