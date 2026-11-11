@@ -407,6 +407,45 @@ Consequences for Day 8: the outlook label must not present the forecast as more 
 is, and the app should show it with its measured accuracy beside it rather than as a bare
 UP/DOWN. Adding sentiment as a feature is the obvious next experiment if time allows.
 
+## Measured: live pipeline latency (Day 12)
+
+Live run on 11 Nov 2026, a full NSE session, 1-minute bars from 20 symbols — the 19 NSE
+names plus AIRTAC (1590.TW), whose Taipei session overlaps ours. Reproduce with
+`python -m tools.latency_report --date 2026-11-11`.
+
+Mid-session figures, 09:15 to 12:07, over 665 steady-state bars:
+
+| leg | p50 | p95 |
+|---|---|---|
+| bar closes -> producer sends it | 89.4 s | — |
+| producer -> Spark has processed it | 193.6 s | 319.6 s |
+| Spark -> row committed in Postgres | ~0 s | — |
+| **end to end, bar close -> readable** | **280.5 s** | **410.5 s** |
+| bar close -> alert written | 280.8 s | 411.9 s |
+
+Three things worth saying about these numbers.
+
+**The first poll is excluded.** A live run's first poll fetches everything the session has
+produced so far — here 2,665 bars, already 73 minutes old when sent. Averaging those in
+would describe the catch-up, not the pipeline. `tools/latency_report.py` splits them out
+by whether the producer sent a bar within three minutes of its own event time.
+
+**The middle leg is almost all watermark.** `--watermark-minutes 2` holds a window open
+for late data, and a 1-minute window cannot be emitted until event time has advanced two
+minutes past its end. At 1x that is two minutes of wall clock, and it accounts for most
+of the 193.6 s. It is a tolerance-for-latency dial, not a cost of the architecture.
+
+**It is not comparable to the replay figure, and the difference is the point.** Day 3-4
+measured 14-24 s end to end at 60x replay. That is the same watermark costing two
+*seconds* of wall clock instead of two minutes, because replay compresses market time.
+Quoting the replay number as the system's live latency would overstate it by an order of
+magnitude. The replay figure measures throughput; this one measures latency.
+
+The first leg — 89.4 s from bar close to the producer sending it — belongs to the data
+source, not the pipeline: yfinance publishes a bar some time after it closes, the poll
+runs every 60 s, and the producer deliberately skips the bar still forming. No tuning
+here removes it, and a paid real-time feed is the only thing that would.
+
 ## Resolved: one Kafka topic carrying both bar intervals
 `ticks` holds 1-minute and 5-minute messages. The contract had no interval field, so a
 Spark job could not tell them apart and would aggregate whichever it read into its own
@@ -479,7 +518,7 @@ LSTM directional accuracy vs baselines.
 | 8 (26 Oct) | LSTM inference in pipeline; outlook label | **Done** — 65,792 5m bars ingested, 40,112 forecasts; live scoring in `foreachBatch` verified; `/forecasts` + `/outlook`; Outlook tab and symbol card on the A35 |
 | 9 (27 Oct) | Full FastAPI (REST + WebSocket) | **REST done** — `/alerts`, `/news`, `/alerts/summary`, `/sentiment/summary`, with severity / label / symbol filters. WebSocket still TODO; app polls |
 | 10-11 (28-29 Oct) | Full RN app | **Partly done** — tabs with filters, sorting, alert badges, pull-to-refresh and hardware back; symbol detail with ranged SMA chart and alert markers; in-app article reader. Verified on the A35. Forecast and outlook need the LSTM; push TODO |
-| 12 (30 Oct) | Live market-day run, latency logging | TODO |
+| 12 (30 Oct) | Live market-day run, latency logging | **Mostly done** — live on 11 Nov; 280.5 s end to end (p95 410.5 s) over 09:15-12:07, measured and explained above. Re-run `tools.latency_report` after 15:30 for the whole session. Found and fixed the reason live ingestion had never worked: `write_batch` referenced two names the module never imported, so the stream died on its first batch |
 | 13-14 (31 Oct-1 Nov) | Evaluation, report, demo video | TODO |
 
 Update the Status column as work completes.
