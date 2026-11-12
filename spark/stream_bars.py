@@ -149,9 +149,9 @@ def build_session(window_minutes: int) -> SparkSession:
         # the log repeating `RpcEndpointNotFoundException: CoarseGrainedScheduler`, an
         # endpoint local mode never had, every heartbeat thereafter. Spark prints it as
         # "Ignoring error" and means it; the noise is what makes a real failure hard to
-        # see. Giving the catch-up batch room is the fix.
+        # see. Giving the catch-up batch room is the fix for that case. It is not a fix
+        # for the machine sleeping, which outlasts any timeout — see tools/run_live.sh.
         .config("spark.network.timeout", "600s")
-        .config("spark.executor.heartbeatInterval", "20s")
         .getOrCreate()
     )
 

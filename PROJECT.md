@@ -454,15 +454,28 @@ endpoint, so the lookup cannot succeed, and Spark logs it as `Ignoring error` an
 on committing batches. It is a symptom, printed once per heartbeat, of the in-process
 executor having been marked lost earlier.
 
-What marks it lost is the heartbeat timing out, and `foreachBatch` is why. All of its work
-— `toPandas()`, the indicator pass, Isolation Forest scoring — runs on the driver in a
-single Python thread, and the first batch after a restart drains the entire Kafka backlog
-in one go. A 927-bar catch-up batch held the driver past the 120 s default by two seconds.
-The job raises `spark.network.timeout` to 600 s with a 20 s heartbeat interval to give
-that batch room. The remaining cause of a dead run overnight is the laptop suspending:
-the JVM's clock freezes with it, so on wake the heartbeat is stale by minutes of *running*
-time while hours of wall clock have passed. A live session is now started under
-`caffeinate -is`, and is meant to be run for a market session rather than left overnight.
+What marks it lost is the heartbeat timing out, and there are two ways to get there.
+
+The lesser one is `foreachBatch`. All of its work — `toPandas()`, the indicator pass,
+Isolation Forest scoring — runs on the driver in a single Python thread, and the first
+batch after a restart drains the entire Kafka backlog in one go. A 927-bar catch-up batch
+held the driver past the 120 s default by two seconds. `spark.network.timeout` is raised
+to 600 s to give that batch room.
+
+The one that actually ends runs is the machine suspending. The JVM's clock freezes with
+it, so on wake the heartbeat is stale by more *running* time than any timeout covers — one
+run came back 1,955 s stale against the raised 600 s limit, having slept through a closed
+lid. Raising the timeout cannot fix this and `caffeinate` cannot prevent it: the machine
+sleeps on a closed lid whatever assertions are held, and `caffeinate -s` only covers AC
+power. After the executor is lost the job limps on, still committing batches, until the
+executor gives up — 60 missed heartbeats later — and exits, taking the JVM with it.
+
+So the pipeline is supervised rather than defended. `tools/run_live.sh` notices the exit
+and starts the job again, which is safe and lossless for the reason the design already
+guaranteed: Kafka retains the ticks, the checkpoint remembers the offsets, and the upsert
+makes reprocessing idempotent. Every restart recorded here caught up from its checkpoint
+with no gap in `price_bars`. That turns the session's 30% downtime into the few seconds a
+restart takes, without pretending a laptop will stay awake.
 
 **The first poll is excluded.** A live run's first poll fetches everything the session has
 produced so far — here 2,665 bars, already 73 minutes old when sent. Averaging those in
