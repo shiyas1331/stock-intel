@@ -141,6 +141,17 @@ def build_session(window_minutes: int) -> SparkSession:
         .config("spark.sql.session.timeZone", "UTC")
         .config("spark.sql.shuffle.partitions", "4")  # local run; the default 200 is waste
         .config("spark.sql.streaming.schemaInference", "false")
+        # foreachBatch does its work on the driver, in pandas and scikit-learn, and the
+        # first batch after a restart drains the whole Kafka backlog at once. That batch
+        # can hold the driver long enough to miss the 120s default heartbeat timeout by a
+        # couple of seconds, at which point Spark marks the in-process executor lost. In
+        # local[*] that is survivable — the job keeps committing batches — but it leaves
+        # the log repeating `RpcEndpointNotFoundException: CoarseGrainedScheduler`, an
+        # endpoint local mode never had, every heartbeat thereafter. Spark prints it as
+        # "Ignoring error" and means it; the noise is what makes a real failure hard to
+        # see. Giving the catch-up batch room is the fix.
+        .config("spark.network.timeout", "600s")
+        .config("spark.executor.heartbeatInterval", "20s")
         .getOrCreate()
     )
 

@@ -28,15 +28,14 @@ def configure(quiet: bool = False) -> None:
     os.environ.setdefault("PYSPARK_DRIVER_PYTHON", sys.executable)
 
     # Pin the driver to loopback. Left alone, Spark binds it to whatever routable address
-    # the host has — on a laptop that is the Wi-Fi lease, and when it changes the driver
-    # can no longer reach its own scheduler:
+    # the host has, which on a laptop is the Wi-Fi lease and changes with the network.
+    # These jobs are local[*], so every component is in this one process and nothing needs
+    # to reach it from another host; loopback is both correct and stable. Spark warns about
+    # the loopback resolution at startup, and that warning is the intended state here.
     #
-    #   RpcEndpointNotFoundException: Cannot find endpoint:
-    #   spark://CoarseGrainedScheduler@192.168.50.153:49978
-    #
-    # which killed a live run mid-session. These jobs are local[*], so every component is
-    # in this one process and nothing needs to reach it from another host. Spark warns
-    # about the loopback resolution at startup; that warning is the intended state here.
+    # This is not, however, what ends a long live run. That is the laptop sleeping — see
+    # the note in PROJECT.md. The address only ever appeared in the error message because
+    # it was the endpoint's name; pinning it changed the name and nothing else.
     os.environ.setdefault("SPARK_LOCAL_IP", "127.0.0.1")
 
     # PySpark 3.5 does not support Java 21, and the machine's default JDK is 21.
