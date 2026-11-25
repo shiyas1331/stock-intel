@@ -558,6 +558,16 @@ def news(
 
 # Per-symbol alert counts, so the price list can show which symbols are misbehaving
 # without the client having to hold every alert row to count them itself.
+# Today's alerts only, by the IST trading date.
+#
+# This counted every alert ever recorded, which read as a lifetime tally: after seven
+# weeks each symbol carried 120-270 alerts and had seen at least one HIGH, so every badge
+# in the list was red and none of them distinguished anything. The badge exists to say
+# which symbol is worth opening now, and a running total cannot answer that. Scoped to
+# today it does: a handful go red on a day when something actually happened, and on a
+# quiet day the badge is absent, which is the honest answer rather than a stale one.
+#
+# The symbol detail screen still lists the full history; only this triage count is scoped.
 ALERT_SUMMARY = """
 SELECT symbol,
        count(*)                                     AS total,
@@ -567,6 +577,8 @@ SELECT symbol,
        max(ts)                                      AS latest_ts
 FROM alerts
 WHERE {on_watchlist}
+  AND (ts AT TIME ZONE 'Asia/Kolkata')::date
+      = (now() AT TIME ZONE 'Asia/Kolkata')::date
 GROUP BY symbol
 ORDER BY symbol
 """.format(on_watchlist=ON_WATCHLIST)
@@ -574,7 +586,11 @@ ORDER BY symbol
 
 @app.get("/alerts/summary")
 def alert_summary() -> dict:
-    """How many alerts each symbol has, by severity."""
+    """How many alerts each symbol has raised today, by severity.
+
+    Today's, not all time — see ALERT_SUMMARY for why. The app draws no badge when a
+    symbol has none, so a quiet day shows a clean list.
+    """
     with _cursor() as cur:
         cur.execute(ALERT_SUMMARY)
         rows = _rows(cur)
