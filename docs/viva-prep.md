@@ -103,6 +103,22 @@ So the "significance" measured a baseline failing, not skill. **This is the same
 class as 3.1, caught in our own work.** That symmetry is the single most defensible thing
 in the project: the method is applied to self and source alike.
 
+### Numbers that may not match what is on screen
+
+The watchlist can be added to while the system runs, so the app may show more stocks than
+the recorded results used. Keep the two apart and say which is which:
+
+- **Evaluation figures** (51.83%, AUC 0.5167, McNemar p = 0.48) come from **19 symbols** over
+  75 trading days. That set is fixed; it is what the model was trained and tested on.
+- **The Day 12 latency run** covers **20 symbols** — the 19 plus AIRTAC, whose Taipei session
+  overlaps ours.
+- **The live watchlist** is **23 symbols** and may be larger by the time you present, because
+  adding a stock is a feature and each new one downloads its own history and gets scored.
+
+If someone counts the rows and the number differs from a slide, the answer is that the
+evaluation set is frozen so the results stay reproducible, while the watchlist is live.
+That is the right design, not an inconsistency — but only if you say it before they ask.
+
 ### 3.3 A harder prediction target
 
 The paper predicts a price level, where autocorrelation does most of the work. This
@@ -269,7 +285,7 @@ evaluation harness with its baselines before the model, not after.
 |---|---|
 | Push notifications not implemented | Objective 5 says "alerts (push)". Alerts are live and in the app; delivery is in-app, not push. State it as incomplete. |
 | WebSocket not implemented; app polls | REST is complete and the app refreshes on an interval. WebSocket is designed, not built. |
-| 19 symbols, not the full NIFTY 50 | yfinance 1-minute history is limited to 7 days, so breadth was traded for depth. |
+| Not the full NIFTY 50 | yfinance 1-minute history is limited to 7 days, so breadth was traded for depth. The watchlist is 23 symbols today and stocks can be added at runtime; the recorded evaluation used the 19 that had history at the time. If the count on screen differs from the figures, that is why — say so first. |
 | Single-machine deployment | `local[*]`, no cluster. The code is cluster-ready; it has not been run on one. |
 | News archive only 7 days | The limitation in 3.4. Own it — it is also one of the project's findings. |
 | Currency formatting | The app renders every price in rupees, so the one non-NSE symbol displays incorrectly. Known, trivial, not yet fixed. |
