@@ -15,14 +15,20 @@ code, or the cited papers — no claim in this document is unsupported.
 Describe it as an **arXiv preprint**, not a journal paper — it has no venue, and saying so
 first makes you look careful rather than caught out.
 
-**Why this paper and not another.** It is the closest published match to this project's ML
-core: FinBERT sentiment fused with an LSTM to forecast equities. More importantly, this
-project *implements the same idea and then tests whether it holds* — which is a far
-stronger position than merely following a paper. The honest framing is:
+**Be exact about what this paper was to the project, because the dates are checkable.**
+The design — FinBERT for sentiment, a PyTorch LSTM for direction — was fixed in the
+objectives and the decisions log on 19 October. `ml/train_lstm.py` was written on 10
+November. The paper first appears in this repository on 24 November. **The system was not
+built from it.** Say so plainly:
 
-> "I took FinBERT-LSTM as my reference architecture, implemented the same sentiment-plus-LSTM
-> idea on Indian equities, and then tried to reproduce its central claim. I could not, and
-> I can show precisely why."
+> "I designed the system from my objectives and built it. I then selected this paper as the
+> closest published work to compare my approach against — it pairs the same two models for
+> the same task. I did not build from it, and I want to be clear about that."
+
+That is an ordinary and defensible position for an engineering project, and far safer than
+claiming to have extended a paper you read at the end. What the paper did contribute is
+real, and worth naming (see 3.1 and 3.4): it supplied a concrete published claim to test,
+and that test became this project's strongest result.
 
 **Supporting references** (one per component — cite these for the parts the primary paper
 does not cover):
@@ -223,10 +229,21 @@ Twelve slides, for a 12–15 minute slot. Keep slide 7 — it is the one they wi
 ## 5. Questions to expect, with answers
 
 **"Which paper did you refer to, and what did you improve?"**
-FinBERT-LSTM, Halder 2022. Three improvements: a harder target (direction, not price), a
-real streaming deployment with measured latency where the paper is offline, and an
-evaluation protocol with proper baselines and significance tests — which is what let me
-show the paper's own metric cannot distinguish its model from a zero-parameter predictor.
+FinBERT-LSTM, Halder 2022 — and I should be precise: I compared against it rather than
+built from it. My design was fixed before I read it. Three substantive differences: a
+harder target (direction, not price), a real streaming deployment with measured latency
+where the paper is offline, and an evaluation protocol with proper baselines and
+significance tests — which is what let me show the paper's own metric cannot distinguish
+its model from a zero-parameter predictor.
+
+**"So what did you actually get from the paper?"**
+Two things, and neither is architecture. First, it gave me a concrete published claim to
+test, and testing it produced my strongest result — a paper is legitimately useful as a
+hypothesis to check, not only as a foundation to build on. Second, it independently
+corroborates the design: I arrived at FinBERT plus LSTM from the objectives, and published
+work reached the same pairing for the same task, which says the choice was not eccentric.
+What I could not take from it is its one real contribution — sentiment as an LSTM feature —
+because of the news-archive limitation in 3.4.
 
 **"Your accuracy is only 51%. Isn't that a failure?"**
 51.83% against a 51.10% baseline, p = 0.48, AUC 0.5167 — so no reliable signal, and I
