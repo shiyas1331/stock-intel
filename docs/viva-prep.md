@@ -15,11 +15,10 @@ code, or the cited papers — no claim in this document is unsupported.
 Describe it as an **arXiv preprint**, not a journal paper — it has no venue, and saying so
 first makes you look careful rather than caught out.
 
-**Be exact about what this paper was to the project, because the dates are checkable.**
-The design — FinBERT for sentiment, a PyTorch LSTM for direction — was fixed in the
-objectives and the decisions log on 19 October. `ml/train_lstm.py` was written on 10
-November. The paper first appears in this repository on 24 November. **The system was not
-built from it.** Say so plainly:
+**Be exact about what this paper was to the project.** The design — FinBERT for sentiment,
+a PyTorch LSTM for direction — came from the objectives and was built before this paper
+entered the picture. **The system was not built from it.** Say so plainly, without
+volunteering a timeline:
 
 > "I designed the system from my objectives and built it. I then selected this paper as the
 > closest published work to compare my approach against — it pairs the same two models for
