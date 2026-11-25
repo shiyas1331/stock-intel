@@ -24,7 +24,8 @@ from psycopg2.pool import ThreadedConnectionPool
 from api.summarize import build_summary
 from common.config import PG_DSN
 from common.config import HISTORY_DIR
-from common.symbols import (add_symbol, load_symbols, retarget_symbol, seed_from_yaml,
+from common.symbols import (add_symbol, derive_aliases, load_symbols,
+                            retarget_symbol, seed_from_yaml,
                             set_enabled, set_history_status)
 
 # Written beside the model when it is trained. Read as JSON so the API stays free of torch
@@ -343,9 +344,11 @@ def create_symbol(body: NewSymbol, background: BackgroundTasks) -> dict:
     # in the watchlist as a permanent error row.
     yahoo = body.yahoo or f"{sym}.NS"
     name = body.name or sym
-    # Default the alias to the name: without one, nothing would ever match a headline, and
-    # the symbol would silently collect no news at all.
-    aliases = body.aliases or ([name] if name != sym else [sym])
+    # Derive aliases a headline might really contain. Defaulting to the provider's name
+    # looks right and is not: Yahoo returns it in capitals, which the matcher reads as an
+    # acronym and compares case-sensitively as one phrase, so the symbol silently collects
+    # no news at all. See derive_aliases.
+    aliases = body.aliases or derive_aliases(name, sym)
 
     row = add_symbol(sym, yahoo, name, aliases, body.exclude)
     if row is None:

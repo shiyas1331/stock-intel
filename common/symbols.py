@@ -69,6 +69,53 @@ def load_symbols(ready_only: bool = False, enabled_only: bool = True,
         return _row(cur)
 
 
+# Legal-form tails that never appear in a headline. Stripped longest-first, so
+# "INDIA LIMITED" goes before "LIMITED".
+_LEGAL_TAILS = (
+    "INDIA LIMITED", "INDIA LTD", "LIMITED", "LTD.", "LTD", "CORPORATION", "CORP.",
+    "CORP", "COMPANY", "CO.", "PLC", "INC.", "INC",
+)
+
+
+def derive_aliases(name: str, symbol: str) -> list[str]:
+    """Aliases a headline might actually contain, from a provider's legal name.
+
+    Yahoo returns the registered name in capitals — "EICHER MOTORS LTD". Handing that
+    straight to the matcher fails twice over: `isupper()` is True for it, so it is matched
+    case-sensitively, and it is matched as one exact phrase. No headline ever writes
+    "EICHER MOTORS LTD", so a symbol added from the app collected no news at all, silently.
+    The seeded symbols never showed this because `config/watchlist.yaml` gives them
+    hand-written aliases like [Reliance Industries, RIL, Reliance, Jio].
+
+    So strip the legal tail and restore ordinary capitalisation, which also takes the alias
+    out of the case-sensitive branch: "Eicher Motors" matches "Eicher Motors shares rise".
+    A short all-caps name with no tail is left alone — "ITC" is a real acronym, and
+    case-sensitivity is exactly what stops it matching "itc" inside another word.
+    """
+    aliases: list[str] = []
+    cleaned = " ".join((name or "").split())
+    if not cleaned:
+        return [symbol]
+
+    upper = cleaned.upper()
+    for tail in _LEGAL_TAILS:
+        if upper.endswith(" " + tail):
+            cleaned = cleaned[: len(cleaned) - len(tail) - 1].rstrip()
+            break
+
+    # A single short token is an acronym, not a name shouted in capitals.
+    if cleaned.isupper() and not (len(cleaned.split()) == 1 and len(cleaned) <= 5):
+        cleaned = cleaned.title()
+
+    if cleaned:
+        aliases.append(cleaned)
+    # Keep the full legal name too: harmless, and it catches the formal filing headline.
+    full = " ".join((name or "").split())
+    if full and full not in aliases:
+        aliases.append(full)
+    return aliases or [symbol]
+
+
 def add_symbol(symbol: str, yahoo: str, name: str, aliases: list[str] | None = None,
                exclude: list[str] | None = None, dsn: str = PG_DSN) -> dict | None:
     """Insert one symbol as `pending`. Returns the row, or None if it already existed."""

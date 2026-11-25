@@ -202,6 +202,12 @@ def main():
         conn = psycopg2.connect(PG_DSN)
     try:
         while True:
+            # Re-read the watchlist every cycle. Loading it once meant a stock added from
+            # the app after this job started was never queried — the comment above claimed
+            # it would start collecting straight away, and only startup honoured that.
+            if not args.once:
+                stocks = load_symbols()
+                matcher = SymbolMatcher(stocks)
             run_once(stocks, matcher, producer, conn, args.dry_run,
                      title_filter=not args.no_title_filter)
             if args.once:
