@@ -9,9 +9,17 @@ loudly.
 
     python -m spark.stream_bars                          # 1-minute windows, from latest
     python -m spark.stream_bars --from-beginning         # replay the whole topic
-    python -m spark.stream_bars --window-minutes 5       # 5-minute bars
+    python -m spark.stream_bars --window-minutes 5       # 5-minute bars from the 1m stream
     python -m spark.stream_bars --no-alerts              # skip anomaly scoring
     python -m spark.stream_bars --no-forecasts           # skip direction forecasts
+
+A job consumes bars of one width (`--source-interval`, 1 by default) and aggregates them
+into windows of another (`--window-minutes`). Five 1-minute bars make one 5-minute bar
+exactly: the first open, the largest high, the smallest low, the last close, and the
+volumes added — which is the aggregation below, unchanged. This matters because live
+polling only ever produces 1-minute bars, so a 5-minute job that insisted on 5-minute
+messages sat idle through every live session and the forecasts went stale. To replay
+5-minute history straight from the topic instead, pass `--source-interval 5`.
 
 Event-time tumbling windows aggregate incoming bars into OHLCV. Because `ts` carries the
 original market time, windows stay correct no matter how fast the producer replays.
@@ -160,6 +168,10 @@ def main() -> None:
     ap = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--window-minutes", type=int, default=1)
+    ap.add_argument("--source-interval", type=int, default=1,
+                    help="width of the bars this job consumes from Kafka (default 1). "
+                         "Aggregated up to --window-minutes, so the 5-minute job builds "
+                         "its bars from the 1-minute stream the live producer sends.")
     ap.add_argument("--trigger-seconds", type=int, default=10)
     ap.add_argument("--watermark-minutes", type=int, default=2,
                     help="how late a bar may arrive and still be counted")
@@ -178,6 +190,13 @@ def main() -> None:
     ap.add_argument("--checkpoint", default=None,
                     help="checkpoint dir (default: checkpoints/price_bars_<window>m)")
     args = ap.parse_args()
+
+    if args.window_minutes % args.source_interval:
+        sys.exit(
+            f"--window-minutes {args.window_minutes} is not a whole number of "
+            f"--source-interval {args.source_interval} bars, so the windows would not "
+            f"line up with the bars they are built from."
+        )
 
     checkpoint = args.checkpoint or f"checkpoints/price_bars_{args.window_minutes}m"
 
@@ -227,12 +246,13 @@ def main() -> None:
         .select("m.*")
         .withColumn("ts", F.to_timestamp("ts"))
         .filter(F.col("symbol").isNotNull() & F.col("ts").isNotNull())
-        # Only bars of this job's own width. The topic carries both 1-minute and
-        # 5-minute bars, and without this a job happily aggregates the other kind into
-        # its own windows — silently, since nothing about the result looks wrong.
+        # Exactly one source width, never a mixture. The topic can carry both 1-minute
+        # and 5-minute bars for the same symbol and minute, and summing the volume of
+        # both would double-count it — silently, since nothing about the result looks
+        # wrong. So a job declares which width it consumes and ignores every other.
         # Messages produced before the field existed have NULL here and are skipped:
         # they are all historical replays that were processed at the time.
-        .filter(F.col("interval_minutes") == F.lit(args.window_minutes))
+        .filter(F.col("interval_minutes") == F.lit(args.source_interval))
     )
 
     # min_by/max_by pick open and close by event time; plain first()/last() would be

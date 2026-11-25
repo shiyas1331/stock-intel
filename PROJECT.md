@@ -21,6 +21,18 @@ The developer is an experienced Android / React Native engineer; data engineerin
 - PostgreSQL only (no ClickHouse, no Timescale).
 - LSTM trains on 5-minute bars; predicts UP/DOWN 3 bars (15 min) ahead. Must report accuracy
   against baselines ("repeat last move" and logistic regression).
+- A streaming job consumes bars of one width (`--source-interval`, 1 by default) and
+  aggregates them into windows of another (`--window-minutes`). Five 1-minute bars make one
+  5-minute bar exactly — first open, largest high, smallest low, last close, volumes summed
+  — which is the aggregation the job already ran. Before this, each job filtered the topic
+  for its own width, and since live polling only ever produces 1-minute bars, the 5-minute
+  job sat idle through every live session: on 6 Nov all 1,532 of its bars had a NULL
+  `produced_at_ms`, meaning every one came from the backfill writing straight to Postgres,
+  and the newest forecast was 9 Nov while 1-minute bars were current to 20 Nov. Verified by
+  replaying 1-minute bars and checking a built bar against the same window computed from the
+  1-minute rows: RELIANCE 09:15 on 6 Nov gave 1295.60 / 1306.00 / 1295.60 / 1301.60 / 591757
+  both ways. One width per job, never a mixture — the topic can carry both for the same
+  symbol and minute, and summing both would double the volume silently.
 - FinBERT runs as a separate periodic Python job writing to Postgres, not inside Spark.
 - Anomaly features (`ml/features.py`) are all dimensionless, so one Isolation Forest covers
   the whole watchlist instead of one model per symbol on a week of data each.
