@@ -37,10 +37,10 @@ Slides 7 and 8 are the pair everything else supports. Slow down there.
 you say are in the speaker notes, not on the screen. Do not read the slide aloud; say the
 note and let the slide sit there.
 
-**Typefaces:** EB Garamond for headings, Public Sans for everything else. Both embed into a
-.pptx, so they travel. Every slide fits the canvas with room to spare, measured in a
-browser with the real fonts loaded; the tightest are `architecture` (21 px spare),
-`latency` (24 px) and `trap` (29 px). Still worth opening those three once on the machine
+**Typeface:** Roboto throughout — 400 for text, 500 for headings, 700 for figures. One
+family, and it embeds into a .pptx, so it travels. Measured in a browser with Roboto
+loaded, every slide fits and fills 72-97% of the canvas. The tightest are `architecture`
+(97% full), `trap` (95%) and `objectives` (94%); worth opening those three on the machine
 you present from, in case it substitutes a font and the text reflows.
 
 Marks like **[pause]** mean stop for one second. That is where people absorb a number.
