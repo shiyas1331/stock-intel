@@ -33,6 +33,13 @@ the end.
 
 Slides 7 and 8 are the pair everything else supports. Slow down there.
 
+**If you export to PowerPoint, check the tight slides.** Every slide fits the canvas with
+room to spare, measured in a browser with the real typefaces. The tightest are
+`conclusion` (6 px spare), `nullresult` and `anomaly` (8 px) and `latency` (10 px). The
+deck's fonts — Inter, Space Grotesk, JetBrains Mono — all travel into a .pptx, but if the
+presenting machine substitutes any of them the text may reflow and those four could spill.
+Open them once on the machine you will present from.
+
 Marks like **[pause]** mean stop for one second. That is where people absorb a number.
 
 ---
