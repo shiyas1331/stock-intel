@@ -29,7 +29,12 @@ log="logs/stream_$(date +%s).log"
 delay=5
 max_delay=60
 
-trap 'echo "supervisor: stopping"; kill 0; exit 0' INT TERM
+# Kill only this supervisor's own child. `kill 0` signals the whole process group,
+# which on a machine where several supervisors were launched from one shell meant
+# stopping any one of them stopped them all — it silently took the producer down with
+# the news fetcher, and the pipeline then sat idle through a market open.
+child=""
+trap 'if [ -n "$child" ]; then kill "$child" 2>/dev/null; fi; echo "supervisor: stopping"; exit 0' INT TERM
 
 attempt=0
 while true; do
@@ -39,7 +44,10 @@ while true; do
 
     # caffeinate still earns its place: it stops the idle sleep, which is the common case
     # while the lid is open. It is not a guarantee, which is why this loop exists.
-    caffeinate -i .venv/bin/python -u -m spark.stream_bars "$@" >> "$log" 2>&1
+    caffeinate -i .venv/bin/python -u -m spark.stream_bars "$@" >> "$log" 2>&1 &
+    child=$!
+    wait "$child"
+    child=""
 
     ran=$((SECONDS - started))
     echo "supervisor: exited after ${ran}s at $(date '+%F %T')" | tee -a "$log"
