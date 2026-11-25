@@ -1,9 +1,37 @@
 # Presentation script — what to say, slide by slide
 
+**The slides live here:** https://claude.ai/artifact/5EYJ6JyzV3Xn7XsWS84b37
+
+Every slide in that deck already carries these words as its speaker notes, so Presenter
+view shows them while you talk. This file is the same text in one place, for revising from.
+
 Simple spoken English. Short sentences. Read it aloud two or three times before the
 session, then speak from the slide, not from this page.
 
-Total speaking time: about 13 minutes. A 5-minute short version is at the end.
+Total speaking time: about 15 minutes across 15 slides. A 5-minute short version is at
+the end.
+
+## The deck's order
+
+| # | Slide | Roughly |
+|---|---|---|
+| 1 | Title | 30 s |
+| 2 | The problem | 45 s |
+| 3 | Five objectives | 45 s |
+| 4 | Reference paper | 1 min |
+| 5 | Architecture — two paths | 1 min 30 s |
+| 6 | What Spark does | 1 min 15 s |
+| 7 | **The paper's metric fails** | 2 min |
+| 8 | **My own null result** | 1 min 30 s |
+| 9 | Anomaly detection | 1 min 15 s |
+| 10 | News sentiment | 1 min 15 s |
+| 11 | Live measurement | 1 min 15 s |
+| 12 | App — the watchlist | 1 min |
+| 13 | App — detail and outlook | 1 min 15 s |
+| 14 | App — adding a stock | 1 min |
+| 15 | Conclusion | 1 min 15 s |
+
+Slides 7 and 8 are the pair everything else supports. Slow down there.
 
 Marks like **[pause]** mean stop for one second. That is where people absorb a number.
 
