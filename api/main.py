@@ -226,6 +226,42 @@ def _publish_history(symbol: str) -> None:
                 continue
     except Exception as exc:  # noqa: BLE001 - the symbol is still added and downloadable
         print(f"{symbol}: could not backfill: {exc!r}", flush=True)
+        return
+
+    _score_history(symbol)
+
+
+def _score_history(symbol: str) -> None:
+    """Run the two models over the history just written, for this symbol only.
+
+    Writing the bars is not enough. Alerts and forecasts are produced by the models as
+    Spark scores each micro-batch, and the history above is batch-upserted rather than
+    replayed through Kafka — deliberately, see _publish_history. So nothing ever scored
+    it: a freshly added stock showed its price chart and then an empty Alerts tab and a
+    "no forecast yet" outlook, which reads as the feature being broken rather than as the
+    data simply never having been scored.
+
+    Imported here, not at module scope, so the API does not load scikit-learn and PyTorch
+    at startup merely to serve prices. Each model is caught separately: scoring is a nice
+    extra on top of a successful add, and must never turn one into a failure.
+    """
+    try:
+        from ml.score_anomaly import DEFAULT_COOLDOWN_MINUTES, DEFAULT_MODEL
+        from ml.score_anomaly import backfill as score_alerts
+
+        n = score_alerts(DEFAULT_MODEL, DEFAULT_COOLDOWN_MINUTES, 1, False, symbol=symbol)
+        print(f"{symbol}: {n} alerts scored from history", flush=True)
+    except Exception as exc:  # noqa: BLE001
+        print(f"{symbol}: alert scoring failed: {exc!r}", flush=True)
+
+    try:
+        from ml.score_forecast import DEFAULT_MODEL as FORECAST_MODEL
+        from ml.score_forecast import backfill as score_forecasts
+
+        n = score_forecasts(FORECAST_MODEL, False, symbol=symbol)
+        print(f"{symbol}: {n} forecasts scored from history", flush=True)
+    except Exception as exc:  # noqa: BLE001
+        print(f"{symbol}: forecast scoring failed: {exc!r}", flush=True)
 
 
 @app.get("/symbols")

@@ -39,7 +39,10 @@ ON CONFLICT (symbol, ts, horizon_min) DO UPDATE SET
 
 BACKFILL_BARS = """
 SELECT symbol, ts, open, high, low, close, volume
-FROM price_bars WHERE window_minutes = %s ORDER BY symbol, ts
+FROM price_bars
+WHERE window_minutes = %(window)s
+  AND (%(symbol)s::text IS NULL OR symbol = %(symbol)s)
+ORDER BY symbol, ts
 """
 
 
@@ -116,22 +119,26 @@ class ForecastScorer:
         return len(rows)
 
 
-def backfill(model: str, dry_run: bool) -> None:
+def backfill(model: str, dry_run: bool, symbol: str | None = None) -> int:
+    """Forecast over stored bars. `symbol` restricts it to one, for a newly added stock
+    whose history was batch-upserted rather than replayed through Kafka. Returns the
+    number of forecasts written."""
     scorer = ForecastScorer(model)
     with psycopg2.connect(PG_DSN) as conn, conn.cursor() as cur:
-        cur.execute(BACKFILL_BARS, (scorer.window_minutes,))
+        cur.execute(BACKFILL_BARS,
+                    {"window": scorer.window_minutes, "symbol": symbol})
         bars = pd.DataFrame(cur.fetchall(), columns=INPUT_COLUMNS)
         if bars.empty:
             print(f"No {scorer.window_minutes}m bars in price_bars. Run the producer and "
                   f"`python -m spark.stream_bars --window-minutes {scorer.window_minutes}`.")
-            return
+            return 0
         bars["ts"] = pd.to_datetime(bars["ts"], utc=True)
 
         predictions = scorer.predict(bars)
         print(f"{len(bars)} bars -> {len(predictions)} forecasts "
               f"({scorer.horizon_min} min ahead, model {scorer.version})")
         if predictions.empty:
-            return
+            return 0
         up = (predictions["direction"] == "UP").mean() * 100
         print(f"  UP {up:.1f}%  DOWN {100 - up:.1f}%   "
               f"prob_up mean {predictions['prob_up'].mean():.3f} "
@@ -142,10 +149,11 @@ def backfill(model: str, dry_run: bool) -> None:
 
         if dry_run:
             print("\n--dry-run: nothing written.")
-            return
+            return 0
         written = scorer.score(cur, bars, bars.iloc[:0])
         conn.commit()
         print(f"\nWrote {written} forecasts.")
+        return written
 
 
 def main() -> None:

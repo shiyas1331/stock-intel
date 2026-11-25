@@ -171,26 +171,36 @@ class AnomalyScorer:
 
 BACKFILL_BARS = """
 SELECT symbol, ts, open, high, low, close, volume
-FROM price_bars WHERE window_minutes = %s ORDER BY symbol, ts
+FROM price_bars
+WHERE window_minutes = %(window)s
+  AND (%(symbol)s::text IS NULL OR symbol = %(symbol)s)
+ORDER BY symbol, ts
 """
 
 
-def backfill(model: str, cooldown: int, window_minutes: int, dry_run: bool) -> None:
-    """Score every stored bar, so the demo has alert history without a full replay."""
+def backfill(model: str, cooldown: int, window_minutes: int, dry_run: bool,
+             symbol: str | None = None) -> int:
+    """Score stored bars, so a symbol has alert history without a full replay.
+
+    `symbol` scores just that one, which is what the API needs after adding a stock: its
+    history is batch-upserted into price_bars rather than replayed through Kafka, so no
+    micro-batch ever scores it and the Alerts tab stayed empty until someone ran this by
+    hand. Returns the number of alerts written.
+    """
     scorer = AnomalyScorer(model, cooldown)
     with psycopg2.connect(PG_DSN) as conn, conn.cursor() as cur:
-        cur.execute(BACKFILL_BARS, (window_minutes,))
+        cur.execute(BACKFILL_BARS, {"window": window_minutes, "symbol": symbol})
         bars = pd.DataFrame(cur.fetchall(), columns=INPUT_COLUMNS)
         if bars.empty:
             print(f"No {window_minutes}m bars to score.")
-            return
+            return 0
         bars["ts"] = pd.to_datetime(bars["ts"], utc=True)
 
         empty = bars.iloc[:0]
         candidates = scorer._candidates(bars, empty)
         print(f"{len(bars)} bars -> {len(candidates)} past the LOW cut-point")
         if candidates.empty:
-            return
+            return 0
 
         kept = scorer._cooldown_filter(candidates, {})
         print(f"{len(kept)} after the {cooldown}-minute cooldown "
@@ -200,10 +210,11 @@ def backfill(model: str, cooldown: int, window_minutes: int, dry_run: bool) -> N
 
         if dry_run:
             print("\n--dry-run: nothing written.")
-            return
+            return 0
         written = scorer.score(cur, bars, empty, last={})
         conn.commit()
         print(f"\nWrote {written} alerts.")
+        return written
 
 
 def main() -> None:
