@@ -30,3 +30,7 @@ logs/
 
 # macOS
 .DS_Store
+
+# Submission PDFs — carry name, roll number and supervisor; repo is public
+*.pdf
+*.docx
